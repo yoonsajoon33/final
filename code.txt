@@ -1,0 +1,7017 @@
+const T = THREE,
+  $ = (id) => document.getElementById(id),
+  S = Math.sin,
+  C = Math.cos,
+  P = Math.PI,
+  r = new T.WebGLRenderer({ antialias: true }),
+  scene = new T.Scene(),
+  cam = new T.PerspectiveCamera(65, 1, 0.04, 150);
+document.body.append(r.domElement);
+r.setPixelRatio(Math.min(devicePixelRatio, 1.35));
+onresize = () => {
+  r.setSize(innerWidth, innerHeight);
+  cam.aspect = innerWidth / innerHeight;
+  cam.updateProjectionMatrix();
+};
+onresize();
+let seed = 938;
+function rand() {
+  return (seed = (seed * 16807) % 2147483647) / 2147483647;
+}
+scene.fog = new T.FogExp2(0x344569, 0.025);
+let sky = new T.Mesh(
+  new T.SphereGeometry(110, 48, 24),
+  new T.ShaderMaterial({
+    side: T.BackSide,
+    uniforms: { t: { value: 0 }, d: { value: 0 }, palette: { value: 0 } },
+    vertexShader:
+      "varying vec3 v;void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
+    fragmentShader: `varying vec3 v;uniform float t,d,palette;void main(){
+vec3 p=normalize(v);float a=atan(p.x,-p.z),h=max(0.,p.y);
+vec3 col=mix(vec3(.32,.33,.51),vec3(.025,.048,.14),smoothstep(0.,.65,h));
+float y=h-.32-.09*sin(4.*a+.19*t)-.05*sin(7.*a-.21*t);
+col+=vec3(.03,.48,.34)*exp(-abs(y)*7.)*(.55+.25*sin(12.*a+t*.3)+.12*sin(53.*a+t*.6)+.06*sin(188.*a))*smoothstep(.03,.28,h);
+float fil=.5+.5*sin(a*120.+sin(a*53.+t*.28)*4.+t*.3);
+col+=vec3(.13,.52,.41)*exp(-abs(y-.07)*9.)*(.36+.21*fil)*smoothstep(.09,.23,h);
+float curtain=.43+.07*sin(6.*a+.25*t)+.04*sin(17.*a-.23*t);
+float striation=.68+.21*sin(77.*a+sin(a*18.+.3*t)*6.)+.09*cos(241.*a+t*.26);
+col+=vec3(.12,.19,.30)*striation*exp(-abs(h-curtain)*14.);
+if(palette>.5)col=mix(col,palette<1.5?vec3(col.g*.99,col.b*.66,col.g*1.19):vec3(col.r*.71,col.g*.87,col.g*1.28),smoothstep(.04,.34,h));
+float lunar=distance(p,normalize(vec3(-.29,.39,-1.)));col+=vec3(.71,.86,1.)*(.032/(lunar+.018)+1.-smoothstep(.048,.05,lunar));
+float sun=distance(p,normalize(vec3(.13,.22,-1.)));
+col=mix(col, mix(vec3(1.,.59,.4),vec3(.23,.56,.86),smoothstep(.0,.58,h))+vec3(1.,.75,.5)*(.18/(sun+.04)),d);
+gl_FragColor=vec4(col,1.);}`,
+  }),
+);
+scene.add(sky);
+function particles(n, star) {
+  let data = [];
+  for (let i = 0; i < n; i++) {
+    let a = rand() * 2 * P,
+      h = rand(),
+      b = Math.sqrt(1 - h * h);
+    data.push(
+      ...(star
+        ? [80 * b * C(a), 80 * h, 80 * b * S(a)]
+        : [rand() * 32 - 16, rand() * 15, rand() * 32 - 16]),
+    );
+  }
+  let g = new T.BufferGeometry();
+  g.setAttribute("position", new T.Float32BufferAttribute(data, 3));
+  let m = new T.Points(
+    g,
+    new T.PointsMaterial({
+      size: star ? 0.15 : 0.028,
+      transparent: true,
+      opacity: 0.75,
+      fog: !star,
+    }),
+  );
+  scene.add(m);
+  return m;
+}
+let stars = particles(1800, true),
+  snow = particles(1350, false);
+let hemi = new T.HemisphereLight(0xa5caff, 0x344572, 1.05),
+  moon = new T.DirectionalLight(0x9acaff, 1.6);
+moon.position.set(-6, 8, -6);
+scene.add(hemi, moon);
+function light(x, y, z, col, power, range) {
+  let m = new T.PointLight(col, power, range);
+  m.position.set(x, y, z);
+  scene.add(m);
+  return m;
+}
+let flame = light(0, 0.75, 0, 0xff8134, 11, 7);
+light(3, 1, -1, 0xff9135, 4, 4);
+const cube = new T.BoxGeometry(),
+  rock = new T.DodecahedronGeometry(),
+  mats = {};
+function obj(parent, g, col, x, y, z, w, h, l, lit = false) {
+  let k = col + "_" + lit,
+    mat = (mats[k] ??= new (lit ? T.MeshBasicMaterial : T.MeshStandardMaterial)(
+      { color: col, side: T.DoubleSide },
+    ));
+  let m = new T.Mesh(g, mat);
+  m.position.set(x, y, z);
+  m.scale.set(w, h, l);
+  parent.add(m);
+  return m;
+}
+function box(p, ...a) {
+  return obj(p, cube, ...a);
+}
+function group(x, z, a = 0) {
+  let g = new T.Group();
+  scene.add(g);
+  g.position.set(x, 0, z);
+  g.rotation.y = a;
+  return g;
+}
+const ink = 0x111c2a,
+  wood = 0x693722,
+  ice = 0xa6c5eb;
+function texture(draw, n = 512) {
+  let c = document.createElement("canvas");
+  c.width = c.height = n;
+  let ctx = c.getContext("2d");
+  draw(ctx, n);
+  let map = new T.CanvasTexture(c);
+  map.colorSpace = T.SRGBColorSpace;
+  map.wrapS = map.wrapT = T.RepeatWrapping;
+  map.anisotropy = 4;
+  return map;
+}
+let frost = texture((q, n) => {
+  let a = q.createImageData(n, n);
+  for (let j = 0; j < n * n; j++) {
+    let x = j % n,
+      z = Math.floor(j / n),
+      v =
+        229 +
+        rand() * 21 +
+        4 * S(x * 0.098 + S(z * 0.074)) +
+        4 * C(z * 0.171 + S(x * 0.074));
+    a.data.set([v, v, v, 255], 4 * j);
+  }
+  q.putImageData(a, 0, 0);
+});
+frost.repeat.set(32, 32);
+let ground = new T.PlaneGeometry(92, 92, 190, 190);
+ground.rotateX(-P / 2);
+let vs = ground.attributes.position;
+for (let i = 0; i < vs.count; i++) {
+  let x = vs.getX(i),
+    z = vs.getZ(i),
+    d = Math.hypot(x, z);
+  vs.setY(
+    i,
+    -0.025 +
+      0.014 * S(x * 3) * C(z * 3) +
+      (Math.hypot(x - 5.7, z - 3.2) < 3.15 ? 0 : Math.max(0, d - 16.5)) *
+        (0.105 + 0.092 * S(x * 0.71) * C(z * 0.56) + 0.024 * C(z * 2)),
+  );
+}
+ground.computeVertexNormals();
+let terrain = new T.Mesh(
+  ground,
+  new T.MeshStandardMaterial({
+    map: frost,
+    color: 0x9dc3e9,
+    bumpMap: frost,
+    bumpScale: 0.012,
+  }),
+);
+terrain.receiveShadow = true;
+scene.add(terrain);
+let cone = new T.ConeGeometry(1, 1, 12);
+let coords = [],
+  tints = [];
+function tri(a, b, c, col) {
+  coords.push(...a, ...b, ...c);
+  let color = new T.Color(col);
+  for (let j = 0; j < 3; j++) tints.push(color.r, color.g, color.b);
+}
+for (let j = 0; j < 146; j++) {
+  let a = j * 2.4,
+    b = 16.9 + rand() * 13,
+    x = b * S(a),
+    z = b * C(a),
+    h = 2.7 + rand() * 6.1;
+  if (b < 18 && z < 0 && Math.abs(x) < 5) h *= 0.53;
+  let layers = b < 19 ? 11 : 5;
+  for (let k = 0; k < layers; k++) {
+    let f = k / layers,
+      y = h * (0.12 + f * 0.86),
+      w = h * (1 - f) * 0.205 + 0.07;
+    let count = b < 19 ? 10 : 6;
+    for (let i = 0; i < count; i++) {
+      let u = (i * 6.283) / count + k * 0.65,
+        l = w * (0.69 + rand() * 0.43),
+        lift = (0.5 - rand()) * h * 0.042;
+      function pt(d, o, e) {
+        return [
+          x + l * d * S(u) + w * o * C(u),
+          y + h * e + lift * d,
+          z + l * d * C(u) - w * o * S(u),
+        ];
+      }
+      let root = pt(0, 0, 0.157),
+        tip = pt(1, 0, 0.007),
+        left = pt(0.51, -0.28, 0.018),
+        right = pt(0.51, 0.28, 0.018),
+        mid = pt(0.57, 0, 0.066);
+      let col = rand() < 0.3 ? 0xaac8df : 0xd7eaff;
+      tri(root, mid, left, col);
+      tri(root, right, mid, col);
+      tri(mid, tip, left, col);
+      tri(mid, right, tip, col);
+      tri(left, tip, pt(0.72, 0, -0.032), 0x163548);
+      tri(right, pt(0.72, 0, -0.032), tip, 0x0c2935);
+      tri(root, left, pt(0.72, 0, -0.032), 0x122f3b);
+      tri(root, pt(0.72, 0, -0.032), right, 0x172f44);
+    }
+  }
+  if (b < 19) box(scene, wood, x, h * 0.17, z, 0.17, h * 0.39, 0.17);
+}
+let trees = new T.BufferGeometry();
+trees.setAttribute("position", new T.Float32BufferAttribute(coords, 3));
+trees.setAttribute("color", new T.Float32BufferAttribute(tints, 3));
+trees.computeVertexNormals();
+let forest = new T.Mesh(
+  trees,
+  new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }),
+);
+scene.add(forest);
+coords = [];
+tints = [];
+for (let i = 0; i < 17; i++) {
+  let a = i * 0.37,
+    m = new T.IcosahedronGeometry(1, 9),
+    v = m.attributes.position;
+  for (let j = 0; j < v.count; j++) {
+    let x = v.getX(j),
+      y = v.getY(j),
+      z = v.getZ(j);
+    v.setY(
+      j,
+      y * (1 + 0.11 * S(17 * x + z) * C(z * 13) + 0.056 * S(x * 35 + z * 26)) -
+        0.45 * Math.abs(x),
+    );
+  }
+  m.computeVertexNormals();
+  obj(scene, m, 0x819bbc, 42 * S(a), -3, 42 * C(a), 17, 11 + rand() * 9, 14);
+}
+let soft = new T.SphereGeometry(1, 24, 16),
+  tent = group(4.55, -5.75, -0.54);
+let car = group(-3.25, -2.7, 0.86),
+  tire = new T.CylinderGeometry(0.5, 0.5, 0.37, 16),
+  body = 0x354b51;
+box(car, body, 0, 0.88, 0, 2.16, 0.8, 4.3);
+box(car, 0x0c1a2c, 0, 1.74, -0.46, 2, 0.92, 3.1);
+box(car, body, 0, 2.23, -0.46, 2.16, 0.13, 3.26);
+box(car, ice, 0, 2.32, -0.46, 2.09, 0.065, 3.14);
+box(car, ink, 0, 0.66, 2.23, 2.35, 0.21, 0.24);
+for (let s of [-1, 1]) {
+  for (let z of [-1.42, 1.42]) {
+    obj(car, tire, ink, s * 1.07, 0.51, z, 1, 1, 1).rotation.z = P / 2;
+    obj(car, tire, 0x73818c, s * 1.16, 0.51, z, 0.54, 1, 0.54).rotation.z =
+      P / 2;
+  }
+  for (let z of [-1.99, -0.41, 1.08])
+    box(car, body, s, 1.75, z, 0.11, 0.97, 0.13);
+  box(car, 0xffdc91, s * 0.82, 1, 2.17, 0.38, 0.31, 0.06, true);
+  box(car, ink, s * 0.85, 2.43, -0.45, 0.08, 0.17, 3);
+}
+for (let i = -5; i <= 5; i++)
+  box(car, ink, i * 0.11, 1, 2.17, 0.073, 0.41, 0.08);
+for (let i = -1; i <= 1; i++)
+  box(car, wood, i * 0.5, 2.58, -0.76, 0.46, 0.45, 1.65);
+for (let i = 0; i < 13; i++)
+  obj(
+    scene,
+    rock,
+    0x42434a,
+    0.63 * S(i * 0.483),
+    0.1,
+    0.63 * C(i * 0.483),
+    0.2,
+    0.15 + rand() * 0.1,
+    0.2,
+  );
+let flames = Array.from({ length: 13 }, (_, i) =>
+  obj(
+    scene,
+    cone,
+    [0xff6614, 0xffab19, 0xffed80][i % 3],
+    0.26 * S(i * 4),
+    0.5,
+    0.26 * C(i * 4),
+    0.14,
+    1,
+    0.14,
+    true,
+  ),
+);
+let sparks = Array.from({ length: 38 }, () =>
+  box(scene, 0xffba50, 0, 0, 0, 0.018, 0.04, 0.018, true),
+);
+let log = new T.CylinderGeometry(0.125, 0.125, 1.15, 9);
+for (let j = 0; j < 3; j++)
+  for (let i = 0; i < 4 - j; i++)
+    obj(
+      scene,
+      log,
+      wood,
+      -2.7 + 0.27 * i + j * 0.135,
+      0.14 + j * 0.235,
+      1.45,
+      1,
+      1,
+      1,
+    ).rotation.x = P / 2;
+let x = 0,
+  z = 6,
+  yaw = 0,
+  pitch = -0.07,
+  keys = {},
+  state = 0,
+  t = 0,
+  F = 72,
+  H = 85,
+  W = 3,
+  L = 3,
+  aim = false,
+  pos = 0,
+  near = 0,
+  now = 0,
+  until = 0,
+  audio,
+  on = false;
+function tone(f) {
+  if (!on) return;
+  let o = audio.createOscillator(),
+    g = audio.createGain();
+  o.frequency.value = f;
+  o.connect(g);
+  g.connect(audio.destination);
+  g.gain.value = 0.07;
+  g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.65);
+  o.start();
+  o.stop(audio.currentTime + 0.7);
+}
+$("sound").onclick = () => {
+  audio ??= new AudioContext();
+  audio.resume();
+  on = !on;
+  if (!windGain) ambience();
+  score8();
+  $("music8").textContent = on && musicOn8 ? "♫ 음악 켬" : "♫ 음악 끔";
+  if (!on) audio.suspend();
+  $("sound").textContent = on ? "소리 끄기" : "소리 켜기";
+  tone(540);
+};
+function say(m) {
+  $("msg").textContent = m;
+  until = now + 2;
+}
+function play() {
+  if (nap9) finishNap9();
+  if (!audio) {
+    try {
+      $("sound").click();
+    } catch {
+      on = false;
+    }
+  }
+  stroke8 = null;
+  resetV3();
+  fish = meals = bite = 0;
+  prints.forEach((m) => (m.visible = false));
+  state = 1;
+  near = 0;
+  t = 0;
+  F = 72;
+  H = 85 + 10 * achieved7(0);
+  W = 3 + 3 * placed(1);
+  L = 3 + 2 * placed(11);
+  pantry[0] += 2 * placed(5);
+  pantry[1] += 2 * achieved7(1);
+  food += 20 * placed(9);
+  spot7 = null;
+  x = 0;
+  z = 6;
+  yaw = 0;
+  pitch = -0.07;
+  aim = false;
+  $("go").hidden = true;
+  $("pause").hidden = false;
+  say("왼쪽 숲의 흰 자작나무에 다가가 E를 길게 누르세요.");
+}
+$("go").onclick = play;
+function pause() {
+  freeMouse11();
+  document.body.classList.remove("hide");
+  held = false;
+  $("book").hidden = true;
+  if (state == 1 || state == 2) {
+    state = 3 - state;
+    keys = {};
+    $("pause").textContent = state == 2 ? "계속하기" : "Ⅱ";
+    say(state == 2 ? "일시정지" : "다시 캠핑을 시작해요");
+  }
+}
+$("pause").onclick = pause;
+onblur = () => {
+  keys = {};
+  hold8 = false;
+  if (state == 1 && !editing && !work7) pause();
+};
+let drag;
+r.domElement.onpointerdown = (e) => {
+  drag = [e.clientX, e.clientY];
+  r.domElement.setPointerCapture(e.pointerId);
+};
+r.domElement.onlostpointercapture = () => (drag = null);
+r.domElement.onpointermove = (e) => {
+  if (nap9 || !drag || state == 2 || (!editing && e.pointerType == "mouse"))
+    return;
+  if (editing) {
+    editingYaw += (e.clientX - drag[0]) * 0.007;
+    drag = [e.clientX, e.clientY];
+    return;
+  }
+  yaw -= (e.clientX - drag[0]) * 0.005;
+  pitch -= (e.clientY - drag[1]) * 0.005;
+  drag = [e.clientX, e.clientY];
+};
+for (let b of document.querySelectorAll("[data-k]")) {
+  b.onpointerdown = (e) => {
+    b.setPointerCapture(e.pointerId);
+    keys[b.dataset.k] = true;
+  };
+  b.onlostpointercapture = () => (keys[b.dataset.k] = false);
+}
+onkeydown = (e) => {
+  let k = e.code.replace("Key", "").toLowerCase();
+  if (k == "y" && !e.repeat) {
+    homeToggle();
+    return;
+  }
+  if (editing) {
+    if (k == "escape") homeToggle();
+    if (k == "arrowleft") editingYaw -= 0.13;
+    if (k == "arrowright") editingYaw += 0.13;
+    return;
+  }
+  keys[k] = true;
+  if (k == "space") e.preventDefault();
+  if (e.repeat) return;
+  if (k == "space") e.preventDefault();
+  if (k == "h" && state == 1) document.body.classList.toggle("hide");
+  if (k == "c" && state == 1 && !seat) {
+    focusMode = false;
+    yaw = Math.atan2(x, z);
+    pitch = -Math.atan2(0.95, Math.hypot(x, z));
+  }
+  if (k == "v") focusMode = !focusMode;
+  if (k == "l") lan = !lan;
+  if (k == "b") other();
+  if (k == "j") book();
+  if (k == "q") change();
+  if (k == "p") snap();
+  if (k == "f") cook();
+  if (k == "escape") pause();
+  if (k == "e") action();
+  if (k == "r") tea();
+};
+onkeyup = (e) => (keys[e.code.replace("Key", "").toLowerCase()] = false);
+function storm() {
+  return !cozy && t > 42 && t < 68;
+}
+function advance(dt, sleep = false) {
+  kitchen(dt);
+  if (cozy) {
+    t = Math.min(120, t + dt * (sleep ? 1 : 0.24));
+    F = Math.max(52, F - dt * 0.33);
+    H = 100;
+    return;
+  }
+  while (dt > 0 && state == 1) {
+    let a = Math.min(0.05, dt);
+    dt -= a;
+    F = Math.max(0, F - a * (storm() ? 2.25 : 1.16) * (placed(2) ? 0.8 : 1));
+    H = Math.min(
+      100,
+      Math.max(
+        0,
+        H +
+          a *
+            (sleep
+              ? 1.8
+              : ((F >= 40 ? -0.31 : F > 0 ? -1.25 : -2.8) -
+                  (storm() ? (achieved7(2) ? 0.504 : 0.72) : 0) -
+                  (food <= 0 ? 2.4 : food < 20 ? 0.52 : 0)) *
+                (warm ? 0.42 : 1) *
+                (placed(14) ? 0.85 : 1)),
+      ),
+    );
+    t = Math.min(120, t + a / 1.5);
+    if (H <= 0 || t >= 119.999999) {
+      if (t >= 119.999999) t = 120;
+      state = 3;
+      document.body.classList.remove("hide");
+      stage = 0;
+      aim = false;
+      say(
+        H
+          ? "해가 떴어요! 무사히 밤을 보냈습니다."
+          : "체온이 떨어져 캠핑을 마쳤어요.",
+      );
+      $("go").hidden = false;
+      $("go").textContent = "다시 시작";
+      $("pause").hidden = true;
+      tone(H ? 760 : 140);
+    }
+  }
+}
+function action() {
+  if (state != 1) return;
+  if (stroke8) return;
+  if (spot7 && !seat) return collect7();
+  if (seat || near == 3 || near >= 6) return lifeAction();
+  if (near == 5) {
+    if (!pack) return say("차량 보급품을 이미 받았어요.");
+    pack = false;
+    W = Math.min(8, W + 3);
+    L += 2;
+    food = Math.min(100, food + 25);
+    return say("장작 최대 3개 · 찻잎 2회 · 비상식량으로 포만감 +25");
+  }
+  if (near == 4) {
+    if (!stage) focusMode = true;
+    return catchFish();
+  }
+  if (near == 1) {
+    if (!W) return say("왼쪽 장작더미에서 장작을 패세요");
+    if (F > 92) return say("불이 충분히 강해요");
+    W--;
+    F = Math.min(100, F + 32);
+    say("장작을 넣었어요");
+  } else if (near == 2) {
+    if (W >= 8) return say("장작 보관함이 가득 찼어요");
+    aim = !aim;
+    if (aim) return say("초록 구간에서 E를 한 번 더 누르세요");
+    let n = Math.min(8 - W, Math.abs(pos - 0.5) < 0.15 ? 3 : 1);
+    W += n;
+    if (!cozy) H = Math.max(0, H - 6);
+    say("장작 +" + n + (cozy ? "" : "　체온 −6"));
+  } else if (near == 3) {
+    if (grill && !grill.plate && !burnt())
+      return say("쉬기 전에 생선을 불에서 꺼내세요.");
+    if (F < 45) return say("불을 45% 이상 키워주세요");
+    say("텐트에서 30분 쉬었어요");
+    advance(cozy ? 7.5 : 11.25, true);
+  } else return;
+  tone(330);
+}
+$("act").onclick = action;
+$("tea").onclick = tea;
+function inside(a, b, g, w, l) {
+  let dx = a - g.position.x,
+    dz = b - g.position.z,
+    q = g.rotation.y;
+  return (
+    Math.abs(dx * C(q) - dz * S(q)) < w && Math.abs(dx * S(q) + dz * C(q)) < l
+  );
+}
+function free(a, b) {
+  return (
+    Math.hypot(a + 1.26, b - 2.65) > 0.48 &&
+    Math.hypot(a, b) < 16.4 &&
+    Math.hypot(a - lakeX, b - lakeZ) > 0.98 &&
+    !inside(a, b, table, 0.83, 0.58) &&
+    Math.hypot(a + 2.3, b - 1.45) > 0.79 &&
+    Math.hypot(a, b) > 0.93 &&
+    !inside(a, b, car, 1.51, 2.6) &&
+    outsideWall8(a, b) &&
+    !trunks8.some(({ x, z, r }) => Math.hypot(a - x, b - z) < r) &&
+    !stones8.some(([x, z, r]) => Math.hypot(a - x, b - z) < r)
+  );
+}
+let last = performance.now();
+function frame(ms) {
+  if (work7) {
+    paint7(Math.min(0.09, (ms - last) / 1000));
+    last = ms;
+    requestAnimationFrame(frame);
+    return;
+  }
+  let dt = editing ? 0 : Math.min(0.1, (ms - last) / 1000);
+  last = ms;
+  if (state != 2) now += dt;
+  let k = (a) => (keys[a] ? 1 : 0);
+  if (nap9) napTime9(dt);
+  else if (state == 1 && !editing) {
+    yaw += (k("arrowleft") - k("arrowright")) * dt * 1.9;
+    pitch += (k("arrowup") - k("arrowdown")) * dt;
+    let a = k("d") - k("a"),
+      b = k("w") - k("s"),
+      v =
+        ((seat || stroke8 ? 0 : dt) * (in8(x, z) ? 2.22 : 3.8)) /
+        Math.max(1, Math.hypot(a, b)),
+      nx = x + v * (a * C(yaw) - b * S(yaw)),
+      nz = z - v * (b * C(yaw) + a * S(yaw));
+    let ox = x,
+      oz = z;
+    if (free(nx, z)) x = nx;
+    if (free(x, nz)) z = nz;
+    let dist = Math.hypot(ox - x, oz - z);
+    step += dist;
+    steps += dist;
+    if (step > 0.46) {
+      step = 0;
+      let m = prints[foot++ % prints.length],
+        s = foot % 2 ? 0.105 : -0.105;
+      m.position.set(x + s * C(yaw), 0.026, z - s * S(yaw));
+      m.rotation.set(-P / 2, 0, yaw, "YXZ");
+      m.visible = Math.hypot(x - lakeX, z - lakeZ) > 2.52;
+    }
+    let harvest = patches.findIndex(
+      (g) => g.visible && Math.hypot(x - g.position.x, z - g.position.z) < 1.25,
+    );
+    near =
+      seat ||
+      (harvest >= 0
+        ? 8 + harvest
+        : Math.hypot(x + 1.26, z - 2.65) < 1.08
+          ? 6
+          : Math.hypot(x - 1.84, z - 1.6) < 1.17
+            ? 7
+            : Math.hypot(x - lakeX, z - lakeZ) < 2.5
+              ? 4
+              : Math.hypot(x + 2.3, z - 1.45) < 1.55
+                ? 2
+                : Math.hypot(x, z) < 2.36
+                  ? 1
+                  : in8(x, z)
+                    ? 3
+                    : inside(x, z, car, 2.5, 3.7)
+                      ? 5
+                      : 0);
+    if (near != 2) aim = false;
+    target7();
+    if (spot7 && near == 4 && Math.hypot(x - lakeX, z - lakeZ) > 1.45) near = 0;
+    if (near != 0) spot7 = null;
+    fishing(dt);
+    advance(dt);
+    if (state == 1 && now > until)
+      $("msg").textContent = aim
+        ? "초록 구간에서 한 번 더 누르세요"
+        : storm()
+          ? "눈보라가 몰아쳐요! 불을 40% 이상 유지하세요"
+          : F < 40
+            ? "불이 약해요! 모닥불에 장작을 넣으세요"
+            : "차량 앞 장작더미 · 오른쪽 얼음 연못 · P 사진 저장";
+  }
+  pitch = Math.max(-1.3, Math.min(1.3, pitch));
+  cam.position.set(x, 1.62 + 0.023 * S(steps * 7), z);
+  cam.rotation.set(pitch, yaw, 0, "YXZ");
+  sky.position.copy(cam.position);
+  let d = Math.max(0, Math.min(1, (t - 100) / 20, (150 - t) / 16));
+  sky.material.uniforms.t.value = now;
+  sky.material.uniforms.d.value = d;
+  hemi.intensity = 0.64 + d * 2;
+  moon.intensity = 0.94 + d * 1.4;
+  stars.material.opacity = 0.8 * (1 - d);
+  scene.fog.density = storm() ? 0.075 : 0.025;
+  scene.fog.color.setRGB(0.04 + d * 0.72, 0.06 + d * 0.42, 0.14 + d * 0.19);
+  let arr = snow.geometry.attributes.position;
+  for (let i = 0; i < arr.count; i++) {
+    let a = arr.getX(i),
+      b = arr.getY(i),
+      v = state == 2 ? 0 : dt;
+    arr.setX(i, ((a + 16 + v * (storm() ? 5 : 0.35)) % 32) - 16);
+    arr.setY(i, (b + 15 - v * (1 + (i % 7) * 0.15)) % 15);
+  }
+  arr.needsUpdate = true;
+  flame.intensity = F * 0.27 * (1 + 0.1 * S(now * 15));
+  flames.forEach((m, i) => {
+    m.visible = F > 0;
+    m.scale.y = (0.35 + 0.009 * F) * (0.7 + 0.29 * S(now * 9 + i * 45));
+    m.position.y = 0.2 + m.scale.y * 0.5;
+    m.rotation.z = 0.23 * S(now * 8 + i);
+  });
+  sparks.forEach((m, i) => {
+    let a = (i * 0.373 + now * 0.43) % 1;
+    m.visible = F > 0;
+    m.position.set(
+      a * 0.5 * S(i + now),
+      0.46 + a * F * 0.024,
+      0.38 * a * C(i + now),
+    );
+  });
+  pos = 0.5 + 0.49 * S(now * 4.3);
+  $("pin").style.left = pos * 100 + "%";
+  $("track").hidden = !aim || state != 1;
+  $("actions").hidden = !near || state != 1;
+  $("tea").hidden = near != 1;
+  $("act").textContent = [
+    "",
+    "E　장작 넣기",
+    aim ? "E　지금 쪼개기" : "E　장작 패기",
+    "E　텐트 휴식",
+  ][near];
+  $("pad").hidden = state != 1 || !matchMedia("(pointer:coarse)").matches;
+  let m = (1320 + Math.floor(t * 4)) % 1440;
+  $("clock").textContent =
+    [Math.floor(m / 60), m % 60].map((n) => ("0" + n).slice(-2)).join(":") +
+    "　" +
+    (storm() ? "−24°" : "−12°");
+  $("meters").innerHTML =
+    '<span style="color:#ffb473">불　' +
+    Math.ceil(F) +
+    "%</span>　 체온 " +
+    Math.ceil(H) +
+    "%<br>장작 " +
+    W +
+    " / 8　찻잎 " +
+    L;
+  extra();
+  ui3();
+  art();
+  life(dt);
+  visual();
+  detailArt();
+  homeView();
+  compass7();
+  atmosphere8();
+  animate8(platform8);
+  napView9();
+  lightPass10();
+  comfort11();
+  render10();
+  requestAnimationFrame(frame);
+}
+let cozy = false,
+  fish = 0,
+  meals = 0,
+  bite = 0,
+  step = 0,
+  steps = 0,
+  weather = 0,
+  photos = 0,
+  foot = 0;
+const lakeX = 5.7,
+  lakeZ = 3.2;
+function radial(stops) {
+  const el = document.createElement("canvas");
+  el.width = el.height = 128;
+  const ctx = el.getContext("2d"),
+    g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  stops.forEach(([i, c]) => g.addColorStop(i, c));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  return new T.CanvasTexture(el);
+}
+let halo = radial([
+  [0, "#fff"],
+  [0.12, "#ffffff88"],
+  [0.42, "#ffffff20"],
+  [1, "#ffffff00"],
+]);
+function glow(p, x, y, z, w, col, alpha = 0.7) {
+  let m = new T.Sprite(
+    new T.SpriteMaterial({
+      map: halo,
+      color: col,
+      transparent: true,
+      depthWrite: false,
+      opacity: alpha,
+      blending: T.AdditiveBlending,
+    }),
+  );
+  m.position.set(x, y, z);
+  m.scale.setScalar(w);
+  p.add(m);
+  return m;
+}
+let firelight = glow(scene, 0, 0.73, 0, 3.6, 0xff8732);
+let shade = radial([
+  [0, "#ffffffed"],
+  [0.57, "#ffffffad"],
+  [1, "#ffffff00"],
+]);
+function shadow(p, x, z, w, l) {
+  let m = new T.Mesh(
+    new T.PlaneGeometry(w, l),
+    new T.MeshBasicMaterial({
+      color: 0x07152c,
+      map: shade,
+      transparent: true,
+      opacity: 0.86,
+      depthWrite: false,
+    }),
+  );
+  m.rotation.x = -P / 2;
+  m.position.set(x, 0.02, z);
+  p.add(m);
+  return m;
+}
+shadow(car, 0, 0, 3.8, 6);
+shadow(scene, -2.3, 1.45, 2, 2);
+shadow(scene, 0, 0, 2.1, 2.1);
+const prints = Array.from({ length: 42 }, () => {
+  let m = shadow(scene, 0, 0, 0.17, 0.35);
+  m.visible = false;
+  m.material.opacity = 0.52;
+  return m;
+});
+for (let s of [-1, 1]) {
+  glow(car, s * 0.82, 1, 2.22, 1.25, 0xffc36a);
+  for (let u of [-1.42, 1.42])
+    for (let j = 0; j < 14; j++) {
+      let a = (j * P) / 7;
+      box(
+        car,
+        ink,
+        s * 1.07,
+        0.51 + 0.49 * C(a),
+        u + 0.49 * S(a),
+        0.39,
+        0.08,
+        0.12,
+      ).rotation.x = a;
+    }
+  box(car, ink, s * 1.16, 1.66, 0.98, 0.24, 0.17, 0.16);
+}
+for (let i = -2; i <= 2; i++) {
+  box(car, ink, i * 0.36, 2.48, 0.97, 0.31, 0.24, 0.14);
+  box(car, 0xffeac1, i * 0.36, 2.48, 1.05, 0.23, 0.15, 0.04, true);
+  glow(car, i * 0.36, 2.48, 1.1, 0.64, 0xffcc86);
+}
+function line(points, color = ink) {
+  scene.add(
+    new T.Line(
+      new T.BufferGeometry().setFromPoints(
+        points.map((v) => new T.Vector3(...v)),
+      ),
+      new T.LineBasicMaterial({ color }),
+    ),
+  );
+}
+let wire = [];
+for (let j = 0; j <= 24; j++) {
+  let u = j / 24,
+    x = -5.45 + 6.55 * u,
+    y = 3.95 - 0.77 * S(P * u),
+    z = -3.9 + u * 1.4;
+  wire.push([x, y, z]);
+  if (j % 2 == 0) {
+    box(scene, ink, x, y - 0.075, z, 0.036, 0.16, 0.036);
+    obj(scene, rock, 0xffedaf, x, y - 0.2, z, 0.062, 0.09, 0.062, true);
+    glow(scene, x, y - 0.2, z, 1.04, 0xffb357);
+  }
+  if (!j || j == 24) box(scene, wood, x, 1.99, z, 0.097, 4.1, 0.097);
+}
+line(wire);
+function lantern(x, y, z) {
+  for (let [a, b, h, o, c] of [
+    [0.15, 0.14, 0.083, 0.028, ink],
+    [0.132, 0.146, 0.022, 0.08, 0xb88042],
+    [0.094, 0.102, 0.24, 0.204, 0xffdc94],
+    [0.084, 0.161, 0.074, 0.356, ink],
+    [0.069, 0.078, 0.062, 0.421, 0xb88042],
+    [0.078, 0.083, 0.019, 0.46, ink],
+  ])
+    obj(
+      scene,
+      new T.CylinderGeometry(a, b, h, 24),
+      c,
+      x,
+      y + o,
+      z,
+      1,
+      1,
+      1,
+      c == 0xffdc94,
+    );
+  for (let j = 0; j < 6; j++) {
+    let a = (j * Math.PI) / 3;
+    box(
+      scene,
+      ink,
+      x + 0.11 * Math.cos(a),
+      y + 0.2,
+      z + 0.11 * Math.sin(a),
+      0.012,
+      0.26,
+      0.012,
+    );
+  }
+  obj(
+    scene,
+    new T.TorusGeometry(0.142, 0.009, 7, 24, Math.PI),
+    ink,
+    x,
+    y + 0.373,
+    z,
+    1,
+    1,
+    1,
+  );
+  glow(scene, x, y + 0.2, z, 1.21, 0xff9d39);
+  light(x, y + 0.45, z, 0xff9e45, 3, 3);
+}
+let table = group(1.84, 1.6, -0.45);
+for (let i = -2; i <= 2; i++)
+  box(table, 0xa46135, 0, 0.54, i * 0.15, 1.26, 0.09, 0.138);
+for (let s of [-1, 1])
+  for (let j of [-1, 1])
+    box(table, wood, s * 0.51, 0.27, j * 0.28, 0.075, 0.55, 0.075);
+shadow(table, 0, 0, 2, 1.3);
+lantern(2.18, 0.61, 1.77);
+let cup = new T.CylinderGeometry(0.087, 0.079, 0.18, 12);
+obj(table, cup, 0xe1c9a2, -0.35, 0.69, 0.14, 1, 1, 1);
+obj(table, cup, wood, -0.35, 0.784, 0.14, 0.86, 0.04, 0.86);
+obj(
+  table,
+  new T.TorusGeometry(0.06, 0.015, 5, 12),
+  0xe1c9a2,
+  -0.45,
+  0.69,
+  0.14,
+  1,
+  1,
+  1,
+);
+let mist = Array.from({ length: 8 }, () =>
+  glow(table, 0, 0, 0, 0.18, 0xfff5d7, 0.25),
+);
+let softBank = new T.SphereGeometry(1, 12, 8);
+for (let i = 0; i < 100; i++) {
+  let a = i * 2.4,
+    b = 17.8 + rand() * 6,
+    w = 0.55 + rand() * 1.9;
+  obj(
+    scene,
+    softBank,
+    ice,
+    b * S(a),
+    -0.28,
+    b * C(a),
+    w,
+    0.42 + rand() * 0.67,
+    w * 0.82,
+  );
+}
+let pond = group(lakeX, lakeZ);
+let disc = new T.CylinderGeometry(1, 1, 1, 36);
+let bob = obj(pond, rock, 0xff7842, 0, 0.13, 0, 0.078, 0.13, 0.078, true);
+lantern(4.29, 0.07, 3.88);
+$("cook").onclick = cook;
+function snap() {
+  render10();
+  let a = document.createElement("a");
+  a.href = r.domElement.toDataURL();
+  a.download = "Aurora-" + Date.now() + ".png";
+  a.click();
+  photos++;
+  tone(960);
+  if (state == 1) say("사진을 찍었어요 · " + photos + "장");
+}
+$("photo").onclick = snap;
+$("calm").onclick = () => {
+  cozy = true;
+  play();
+};
+$("go").onclick = () => {
+  cozy = false;
+  play();
+};
+$("quit").onclick = () => {
+  resetV3();
+  state = 0;
+  keys = {};
+  aim = false;
+  bite = 0;
+  x = 0;
+  z = 6;
+  yaw = 0;
+  pitch = -0.07;
+  t = 0;
+  F = 72;
+  H = 85;
+  fish = meals = 0;
+  W = L = 3;
+  $("pause").hidden = true;
+  $("pause").textContent = "Ⅱ";
+  $("go").hidden = false;
+  $("msg").textContent = "오늘 밤은 어떻게 보낼까요?";
+};
+let music8 = null,
+  musicOn8 = true,
+  noiseBuf8,
+  echo8,
+  bar8 = 0,
+  next8 = 0;
+function noise8(duration, freq, vol) {
+  if (!on || !noiseBuf8) return;
+  let s = audio.createBufferSource(),
+    g = audio.createGain(),
+    f = audio.createBiquadFilter();
+  f.type = "bandpass";
+  f.frequency.value = freq;
+  s.buffer = noiseBuf8;
+  s.connect(f);
+  f.connect(g);
+  g.connect(audio.destination);
+  let t = audio.currentTime;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(vol, t + 0.017);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+  s.start(t);
+  s.stop(t + duration);
+}
+function score8() {
+  if (!audio || music8) return;
+  noiseBuf8 = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+  let a = noiseBuf8.getChannelData(0);
+  for (let i = 0; i < a.length; i++) a[i] = Math.random() * 2 - 1;
+  music8 = audio.createGain();
+  music8.gain.value = musicOn8 ? 0.78 : 0;
+  music8.connect(audio.destination);
+  echo8 = audio.createDelay(2);
+  echo8.delayTime.value = 0.524;
+  let feedback = audio.createGain();
+  feedback.gain.value = 0.23;
+  music8.connect(echo8);
+  echo8.connect(feedback);
+  feedback.connect(echo8);
+  feedback.connect(audio.destination);
+  let chords = [
+    [38, 45, 54, 57, 61],
+    [33, 45, 52, 56, 61],
+    [35, 42, 50, 54, 57],
+    [31, 43, 50, 54, 59],
+    [40, 47, 55, 59, 62],
+    [35, 42, 50, 54, 61],
+    [31, 43, 50, 57, 59],
+    [33, 45, 52, 57, 62],
+  ];
+  let phrases = [
+    [73, 69, 66, 64],
+    [0, 64, 69, 73],
+    [74, 73, 69, 66],
+    [67, 71, 69, 0],
+    [71, 76, 74, 71],
+    [69, 66, 64, 62],
+    [64, 67, 71, 69],
+    [64, 0, 61, 64],
+    [66, 69, 73, 76],
+    [73, 69, 64, 0],
+    [62, 66, 69, 73],
+    [71, 67, 66, 62],
+    [64, 67, 71, 74],
+    [73, 69, 66, 0],
+    [67, 71, 74, 78],
+    [76, 73, 69, 0],
+  ];
+  function note8(n, t, len, amp, pad = false) {
+    if (!n) return;
+    for (let j = 0; j < (pad ? 1 : 3); j++) {
+      let o = audio.createOscillator(),
+        g = audio.createGain();
+      o.frequency.value =
+        440 * Math.pow(2, (n - 69) / 12) * [1, 2.001, 3.004][j];
+      o.connect(g);
+      g.connect(music8);
+      g.gain.setValueAtTime(0.00001, t);
+      g.gain.linearRampToValueAtTime(
+        amp * [1, 0.19, 0.066][j],
+        t + (pad ? 0.61 : 0.016),
+      );
+      g.gain.exponentialRampToValueAtTime(0.00001, t + len / (1 + 0.35 * j));
+      o.start(t);
+      o.stop(t + len + 0.05);
+    }
+  }
+  setInterval(() => {
+    if (!on || !musicOn8 || audio.state != "running") return;
+    let t = audio.currentTime;
+    next8 = Math.max(next8, t + 0.04);
+    while (next8 < t + 0.36) {
+      let beat = bar8 % 8,
+        measure = Math.floor(bar8 / 8),
+        ch = chords[measure % 8];
+      if (!beat) {
+        note8(ch[0], next8, 5.1, 0.039, true);
+        note8(ch[2], next8, 4.7, 0.019, true);
+      }
+      note8(ch[[0, 1, 2, 3, 4, 2, 3, 1][beat]], next8, 2.94, 0.048);
+      if (beat % 2 == 0)
+        note8(phrases[measure % 16][beat / 2], next8 + 0.022, 3.9, 0.058);
+      next8 += 60 / 68 / 2;
+      bar8++;
+    }
+  }, 90);
+}
+$("music8").onclick = () => {
+  if (!on) {
+    musicOn8 = true;
+    $("sound").click();
+  } else musicOn8 = !musicOn8;
+  if (music8)
+    music8.gain.setTargetAtTime(musicOn8 ? 0.78 : 0, audio.currentTime, 0.18);
+  $("music8").textContent = musicOn8 ? "♫ 음악 켬" : "♫ 음악 끔";
+};
+
+let wind,
+  crackle,
+  windGain,
+  fireGain,
+  nextNote = 0,
+  note = 0;
+function ambience() {
+  let buffer = audio.createBuffer(1, audio.sampleRate * 4, audio.sampleRate),
+    data = buffer.getChannelData(0),
+    v = 0;
+  for (let i = 0; i < data.length; i++) {
+    v = 0.986 * v + 0.014 * (Math.random() * 2 - 1);
+    data[i] = v;
+  }
+  function loop(buf) {
+    let s = audio.createBufferSource(),
+      g = audio.createGain();
+    g.gain.value = 0;
+    s.buffer = buf;
+    s.loop = true;
+    s.connect(g);
+    g.connect(audio.destination);
+    s.start();
+    return g;
+  }
+  windGain = loop(buffer);
+  let fire = audio.createBuffer(1, audio.sampleRate * 5, audio.sampleRate),
+    f = fire.getChannelData(0),
+    a = 0;
+  for (let i = 0; i < f.length; i++) {
+    a = Math.random() < 0.00046 ? Math.random() : a * 0.99;
+    f[i] = (Math.random() * 2 - 1) * (0.018 + a);
+  }
+  fireGain = loop(fire);
+}
+function extra() {
+  $("calm").hidden = state == 1 || state == 2;
+  $("quit").hidden = state != 2;
+  $("cook").hidden = near != 1;
+  firelight.material.opacity = F * 0.009;
+  mist.forEach((m, i) => {
+    let a = (now * 0.55 + i / 8) % 1;
+    m.position.set(-0.35 + 0.044 * S(i + now), 0.8 + 0.42 * a, 0.14);
+    m.material.opacity = 0.3 * (1 - a);
+  });
+  if (on) {
+    windGain.gain.setTargetAtTime(
+      state == 2 ? 0 : storm() ? 0.81 : 0.29,
+      audio.currentTime,
+      0.2,
+    );
+    fireGain.gain.setTargetAtTime(
+      state == 2 ? 0 : (0.36 * F) / 100 / Math.max(1, Math.hypot(x, z)),
+      audio.currentTime,
+      0.1,
+    );
+  }
+}
+
+const types = [
+  ["빙어", 0xb8e8fa, 9, 8, 24, 3, 1.1],
+  ["붕어", 0xefad53, 18, 17, 36, 4, 1.35],
+  ["무지개송어", 0xf28898, 24, 28, 52, 5, 1.7],
+  ["산천어", 0x82d4bc, 20, 23, 46, 4.5, 1.95],
+  ["강꼬치고기", 0x91a961, 40, 47, 67, 6, 2.35],
+  ["오로라 송어", 0x7fffea, 36, 36, 80, 5, 2.55],
+];
+let bag = [],
+  stage = 0,
+  hook,
+  stress = 0,
+  progress = 0,
+  pull = 0,
+  held = false,
+  grill,
+  drink = 0,
+  water = 0,
+  food = 70,
+  warm = 0,
+  buff = 0,
+  lure = 0,
+  record = {},
+  sips = 0,
+  panic = 0,
+  pack = true,
+  anim = 0,
+  kind = "",
+  startTime = 0;
+try {
+  record = JSON.parse(localStorage.auroraBook || "{}");
+} catch {}
+function resetV3() {
+  if (nap9) finishNap9();
+  document.body.classList.remove("hide");
+  resetLife();
+  bag = [];
+  stage = drink = water = warm = buff = sips = panic = lure = 0;
+  held = false;
+  grill = null;
+  food = 70;
+  pack = true;
+  kind = "";
+  anim = 0;
+  $("book").hidden = true;
+}
+function model() {
+  let g = new T.Group(),
+    body = obj(g, rock, 0xffffff, 0, 0, 0, 0.32, 0.13, 0.087, true);
+  body.material = body.material.clone();
+  let tail = obj(g, cone, 0xffffff, -0.31, 0, 0, 0.13, 0.19, 0.055, true);
+  tail.rotation.z = -P / 2;
+  tail.material = body.material;
+  for (let s of [-1, 1]) {
+    obj(g, rock, ink, 0.205, 0.03, 0.061 * s, 0.022, 0.022, 0.022, true);
+    for (let i = 0; i < 5; i++)
+      box(
+        g,
+        0x783c24,
+        -0.16 + i * 0.068,
+        0.014,
+        0.081 * s,
+        0.016,
+        0.092,
+        0.01,
+        true,
+      ).rotation.z = -0.31;
+  }
+  g.paint = (c) => body.material.color.set(c);
+  return g;
+}
+let plate = obj(scene, disc, 0xf8e0be, 0.87, 0.16, 0.43, 0.47, 0.04, 0.25);
+let roast = model(),
+  prize = model(),
+  mug = new T.Group(),
+  pole = new T.Group();
+scene.add(roast, cam);
+cam.add(prize, mug, pole);
+obj(mug, cup, 0xf4c69b, 0, 0, 0, 1, 1, 1, true);
+obj(mug, cup, wood, 0, 0.087, 0, 0.94, 0.06, 0.94, true);
+obj(
+  mug,
+  new T.TorusGeometry(0.06, 0.015, 6, 16),
+  0xeac196,
+  0.095,
+  0,
+  0,
+  1,
+  1,
+  1,
+  true,
+);
+box(pole, 0xce9951, 0, 0, 0, 0.023, 0.022, 1.18, true);
+box(pole, ink, 0, 0, 0.44, 0.05, 0.05, 0.39, true);
+obj(pole, disc, 0xc79c54, 0, -0.06, 0.27, 0.07, 0.05, 0.07, true).rotation.z =
+  P / 2;
+let cord = new T.Line(
+  new T.BufferGeometry().setFromPoints([new T.Vector3(), new T.Vector3()]),
+  new T.LineBasicMaterial({ color: 0xe5f8fd }),
+);
+scene.add(cord);
+let kettle = group(-0.58, 0.34);
+obj(kettle, disc, 0x677885, 0, 0.55, 0, 0.185, 0.23, 0.185);
+obj(kettle, disc, ink, 0, 0.68, 0, 0.2, 0.045, 0.2);
+obj(
+  kettle,
+  new T.TorusGeometry(0.15, 0.016, 6, 16, Math.PI),
+  ink,
+  0,
+  0.69,
+  0,
+  1,
+  1,
+  1,
+);
+box(kettle, 0x677885, 0.18, 0.61, 0, 0.08, 0.19, 0.08).rotation.z = -0.7;
+let gridIron8 = node(scene);
+for (let i = -1; i <= 1; i++)
+  box(gridIron8, ink, 0.24, 0.75, 0.43 + i * 0.12, 0.94, 0.028, 0.03);
+for (let i = -1; i <= 1; i += 2)
+  box(gridIron8, ink, 0.24 + i * 0.44, 0.38, 0.43, 0.036, 0.76, 0.04);
+roast.position.set(0.24, 0.89, 0.43);
+let steam = Array.from({ length: 10 }, () =>
+  glow(scene, 0, 0, 0, 0.27, 0xe6fbff),
+);
+function gesture(k, seconds) {
+  kind = k;
+  startTime = now;
+  anim = now + seconds;
+  tone(k == "catch" ? 880 : 440);
+}
+function catchFish() {
+  if (stage == 0) {
+    stress = 0;
+    let pool = [
+      [0, 0, 0, 1, 1, 2, 3, 4, 5],
+      [1, 2, 2, 3, 4, 4, 5],
+      [0, 2, 3, 3, 4, 5, 5],
+    ][lure];
+    let id = pool[Math.floor(rand() * pool.length)],
+      v = types[id];
+    hook = { id, size: v[2] + Math.floor(rand() * v[3]) };
+    stage = 1;
+    bite = now + 1.8 + rand() * 2.7 + lure * 0.55;
+    yaw = Math.atan2(x - lakeX, z - lakeZ);
+    pitch = -Math.atan2(1.42, Math.hypot(x - lakeX, z - lakeZ));
+  } else if (stage == 1) {
+    if (now < bite) return lose("너무 일찍 당겼어요");
+    stage = 2;
+    progress = 0;
+    stress = 33;
+    panic = 0;
+    tone(610);
+  }
+}
+function lose(msg) {
+  stage = 0;
+  bite = 0;
+  held = false;
+  say(msg);
+}
+function fishing(dt) {
+  if (near != 4 && stage) lose("연못에서 멀어져 줄을 거뒀어요.");
+  if (stage == 1 && now >= bite && now - dt < bite) tone(940);
+  if (stage == 1 && now > bite + 1.65)
+    lose("입질을 놓쳤어요. 다시 던져 보세요.");
+  if (stage != 2) return;
+  let v = types[hook.id],
+    f = v[6],
+    reel = held || keys.space;
+  pull = S(now * f * 1.55) + 0.55 * S(now * 4.2) > 0.48;
+  stress = Math.max(
+    0,
+    stress +
+      dt *
+        (reel
+          ? (pull ? 53 : 19) * (0.8 + f * 0.18) * (placed(4) ? 0.82 : 1)
+          : pull
+            ? -9
+            : -37),
+  );
+  progress = Math.max(
+    0,
+    progress + dt * (reel ? (pull ? 9 : 35) / f : pull ? -4 : 0),
+  );
+  panic = stress < 4 ? panic + dt : 0;
+  if (stress >= 100 || panic > 2.6)
+    return lose(
+      stress >= 100
+        ? "줄이 끊어졌어요. 돌진할 때 손을 떼세요."
+        : "줄이 너무 느슨해져 놓쳤어요.",
+    );
+  if (progress >= 100) {
+    bag.push(hook);
+    fish = bag.length;
+    let best = record[hook.id] || 0;
+    record[hook.id] = Math.max(best, hook.size);
+    try {
+      localStorage.auroraBook = JSON.stringify(record);
+    } catch {}
+    caught.setStyle(hook.id);
+    prize.paint(v[1]);
+    gesture("catch", 2.1);
+    lose(
+      v[0] +
+        " " +
+        hook.size +
+        " cm" +
+        (hook.size > best ? " · 최고 기록!" : "") +
+        "　모닥불에서 F로 구워요",
+    );
+    until = now + 3.2;
+  }
+}
+function cooked() {
+  return grill && Math.min(...grill.heat) >= 100;
+}
+function burnt() {
+  return grill && Math.max(...grill.heat) >= 165;
+}
+function cook() {
+  if (state != 1 || near != 1 || anim > now) return;
+  if (!grill) {
+    if (!bag.length) return say("오른쪽 얼음 연못에서 먼저 낚아 보세요.");
+    if (F < 20) return say("불을 20% 이상 키우세요.");
+    focusMode = true;
+    grill = { ...bag.shift(), heat: [0, 0], side: 0, plate: false };
+    fish = bag.length;
+    return say("한 면이 100%가 되면 F로 뒤집으세요.");
+  }
+  if (grill.plate) {
+    let v = types[grill.id],
+      nice = Math.max(...grill.heat) <= 130;
+    caught.setStyle(grill.id, 6);
+    prize.paint(0xe59745);
+    gesture("eat", 1.55);
+    meals++;
+    food = Math.min(100, food + v[4] + (nice ? 10 : 0));
+    H = Math.min(100, H + 19);
+    buff = nice ? 30 : 15;
+    grill = null;
+    return say(
+      (nice ? "노릇한 " : "") +
+        v[0] +
+        " 구이를 먹었어요 · 든든함 " +
+        buff +
+        "초",
+    );
+  }
+  if (burnt()) {
+    grill = null;
+    return say("탄 생선을 치웠어요.");
+  }
+  if (cooked()) {
+    grill.plate = true;
+    return say("접시에 옮겼어요. F로 먹으세요.");
+  }
+  grill.side = 1 - grill.side;
+  tone(360);
+}
+function tea() {
+  if (state != 1 || near != 1 || anim > now) return;
+  if (!drink) {
+    if (!L) return say("찻잎이 없어요. 차량에서 보급품을 찾아보세요.");
+    drink = 1;
+    water = 0;
+    return say("주전자에 눈을 담았어요. 물을 끓여요.");
+  }
+  if (drink == 2) {
+    if (!cozy) L--;
+    drink = 3;
+    water = 0;
+    return say("찻잎을 넣었어요. 4초간 우려요.");
+  }
+  if (drink == 4) {
+    drink = 5;
+    return say("머그잔에 따랐어요. R로 마시세요.");
+  }
+  if (drink == 5) {
+    gesture("sip", 1.85);
+    sips++;
+    drink = 0;
+    water = 0;
+    warm = placed(6) ? 50 : 35;
+    H = Math.min(100, H + 32);
+    return say("따뜻한 차 한 모금 · " + warm + "초간 추위 저항");
+  }
+}
+function kitchen(dt) {
+  let power = F < 12 ? 0 : 0.43 + F * 0.008;
+  if (grill && !grill.plate && !burnt()) {
+    let a = grill.heat,
+      i = grill.side,
+      prev = a[i];
+    a[i] = Math.min(165, a[i] + (dt * power * 100) / types[grill.id][5]);
+    if (prev < 100 && a[i] >= 100) {
+      tone(700);
+      say(
+        cooked()
+          ? "양면이 익었어요! F로 꺼내세요."
+          : "한 면이 익었어요! F로 뒤집으세요.",
+      );
+    }
+    if (burnt()) say("생선이 탔어요. F로 치우세요.");
+  }
+  if (drink == 1 || drink == 3) {
+    water += dt * (drink == 1 ? power * (placed(8) ? 28 : 20) : 25);
+    if (water >= 100) {
+      water = 100;
+      drink++;
+      tone(570);
+      say(
+        drink == 2
+          ? "물이 끓어요. R로 찻잎을 넣으세요."
+          : "차가 우러났어요. R로 따르세요.",
+      );
+    }
+  }
+  warm = Math.max(0, warm - dt);
+  buff = Math.max(0, buff - dt);
+  if (!cozy)
+    food = Math.max(
+      0,
+      food - dt * ((buff ? 0.22 : 0.72) * (placed(10) ? 0.85 : 1)),
+    );
+}
+function bar(n, col = "#82e6cd") {
+  return (
+    '<div class="rail"><div style="background:' +
+    col +
+    ";width:" +
+    Math.min(100, n) +
+    '%"></div></div>'
+  );
+}
+function book() {
+  if (!$("book").hidden) {
+    $("book").hidden = true;
+    if (state == 2) pause();
+    return;
+  }
+  if (state != 1) return;
+  pause();
+  $("book").hidden = false;
+  $("rows").innerHTML =
+    types
+      .map(
+        (v, i) =>
+          '<div style="border-left:4px solid #' +
+          v[1].toString(16) +
+          '">' +
+          v[0] +
+          "　" +
+          (record[i] ? record[i] + " cm" : "미발견") +
+          "<br>포만감 +" +
+          v[4] +
+          " · 한 면 약 " +
+          v[5] +
+          "초</div>",
+      )
+      .join("") +
+    "<p>보관 중　" +
+    (bag.map((o) => types[o.id][0] + " " + o.size + "cm").join(" · ") ||
+      "없음") +
+    "</p>";
+}
+$("journal").onclick = $("close").onclick = book;
+$("reel").onpointerdown = (e) => {
+  e.target.setPointerCapture(e.pointerId);
+  held = true;
+};
+$("reel").onlostpointercapture = () => (held = false);
+function change() {
+  if (state != 1) return;
+  if (near == 4 && !stage) lure = (lure + 1) % 3;
+  else if (near == 1 && bag.length) bag.push(bag.shift());
+}
+$("change").onclick = change;
+function ui3() {
+  let active = state == 1,
+    angling = active && near == 4,
+    fire = active && near == 1;
+  $("journal").hidden = !active;
+  $("change").hidden = !(
+    (angling && !stage) ||
+    (fire && !grill && bag.length > 1)
+  );
+  $("change").textContent = angling
+    ? "Q　" + ["지렁이", "은빛 루어", "야광 루어"][lure]
+    : "Q　생선 교체";
+  $("act").hidden = stage == 2;
+  $("reel").hidden = stage != 2;
+  if (angling) $("act").textContent = stage ? "E　챔질" : "E　낚싯줄 던지기";
+  if (near == 5) $("act").textContent = "E　차량 보급품";
+  $("cook").textContent =
+    "F　" +
+    (!grill
+      ? bag.length
+        ? types[bag[0].id][0] + " 굽기"
+        : "생선 굽기"
+      : grill.plate
+        ? "먹기"
+        : burnt()
+          ? "치우기"
+          : cooked()
+            ? "꺼내기"
+            : "뒤집기");
+  $("tea").textContent =
+    "R　" +
+    [
+      "물 끓이기",
+      "가열 중",
+      "찻잎 넣기",
+      "우리는 중",
+      "잔에 따르기",
+      "차 마시기",
+    ][drink];
+  $("meters").innerHTML +=
+    "<br>포만감 " +
+    Math.ceil(food) +
+    "%　생선 " +
+    bag.length +
+    "<br>식사 " +
+    meals +
+    "　차 " +
+    sips +
+    "잔" +
+    (warm ? "<br>온기 " + Math.ceil(warm) + "초" : "") +
+    (buff ? "<br>든든함 " + Math.ceil(buff) + "초" : "");
+  let info = "";
+  if (angling) {
+    info =
+      stage == 2
+        ? "<strong>" +
+          (pull ? "돌진! 손을 떼세요" : "스페이스를 눌러 감기") +
+          "</strong><br>장력 " +
+          Math.floor(stress) +
+          "%" +
+          bar(stress, stress > 75 ? "#ff7351" : "#fac371") +
+          "끌어올리기 " +
+          Math.floor(progress) +
+          "%" +
+          bar(progress)
+        : stage
+          ? now >= bite
+            ? "입질! 지금 E로 챔질하세요"
+            : "찌가 잠기면 E를 누르세요"
+          : [
+              "지렁이 · 빙어와 붕어",
+              "은빛 루어 · 큰 물고기",
+              "야광 루어 · 희귀종 확률 상승",
+            ][lure];
+    if (stage)
+      $("msg").textContent =
+        stage == 2
+          ? "장력 100% 또는 4% 미만 2.6초면 놓쳐요"
+          : "찌를 지켜보세요";
+  }
+  if (grill) {
+    let a = grill.heat;
+    info +=
+      "<div>" +
+      types[grill.id][0] +
+      "　" +
+      (grill.plate
+        ? "접시에 담음"
+        : burnt()
+          ? "탔어요"
+          : (grill.side ? "뒷면" : "앞면") + " 가열 중") +
+      "<br>" +
+      a.map((h, i) => (i ? "뒤 " : "앞 ") + Math.floor(h) + "%").join("　") +
+      " · 165%에 타요" +
+      bar(a[grill.side] / 1.65, a[grill.side] >= 130 ? "#ff7755" : "#ffbb67") +
+      "</div>";
+  }
+  if (drink)
+    info +=
+      "<div>차　" +
+      ["", "끓이는 중", "찻잎 넣기", "우리는 중", "잔에 따르기", "마시기"][
+        drink
+      ] +
+      " " +
+      Math.floor(water) +
+      "%" +
+      bar(water) +
+      "</div>";
+  if (active && !cozy && t > 32 && t < 42)
+    info += "눈보라까지 " + Math.ceil((42 - t) * 1.5) + "초";
+  if (active && !cozy && food < 20)
+    info += "<div>배가 고파요 · 체온 손실 증가</div>";
+  $("status").hidden = !info || !active;
+  $("status").innerHTML = info;
+  if (active && now > until && !stage && !aim && !storm() && F >= 40)
+    $("msg").textContent =
+      near == 1
+        ? "양면 100%에 꺼내세요 · 불 12% 미만이면 가열 중단"
+        : near == 4
+          ? "Q 미끼 교체　·　E 낚시　·　J 도감"
+          : "오른쪽 연못 · 차량 보급품 · J 어류 도감";
+  pole.visible = cord.visible = !!stage;
+  pole.position.set(0.28, -0.22, -0.84);
+  pole.rotation.set(0.26 + stress * 0.002, -0.02, 0.15);
+  if (stage) {
+    let a = pole.localToWorld(new T.Vector3(0, 0, -0.59)),
+      b = bob.getWorldPosition(new T.Vector3());
+    let points = cord.geometry.attributes.position;
+    points.setXYZ(0, a.x, a.y, a.z);
+    points.setXYZ(1, b.x, b.y, b.z);
+    points.needsUpdate = true;
+    cord.frustumCulled = false;
+  }
+  bob.position.y =
+    stage == 1 && now >= bite
+      ? 0.035
+      : stage == 2
+        ? 0.17 + 0.12 * S(now * 20)
+        : 0.13 + 0.02 * S(now * 3);
+  kettle.visible = drink > 0 && drink < 5;
+  plate.visible = Boolean(grill && grill.plate);
+  roast.visible = !!grill;
+  if (grill) {
+    roast.rotation.x = grill.side * P;
+    roast.paint(
+      burnt()
+        ? 0x392017
+        : grill.heat[1 - grill.side] >= 100
+          ? 0xdb873e
+          : types[grill.id][1],
+    );
+    roast.position.set(
+      grill.plate ? 0.87 : 0.24,
+      grill.plate ? 0.28 : 0.89,
+      0.43,
+    );
+  }
+  steam.forEach((m, i) => {
+    let a = (now * 0.62 + i / 10) % 1;
+    m.visible = drink > 0 && drink < 5 && water > 30;
+    m.position.set(-0.58 + 0.06 * S(i + now), 0.7 + a * 0.7, 0.34);
+    m.material.opacity = 0.34 * (1 - a);
+  });
+  let show = now < anim && active,
+    phase = show ? (now - startTime) / (anim - startTime) : 0,
+    lift = S(P * phase);
+  mug.visible = show && kind == "sip";
+  prize.visible = show && kind != "sip";
+  mug.position.set(
+    0.16 - 0.13 * lift,
+    -0.42 + 0.33 * lift,
+    -0.58 + 0.36 * lift,
+  );
+  mug.rotation.x = 0.65 * lift;
+  prize.position.set(
+    0,
+    -0.43 + 0.35 * lift,
+    kind == "eat" ? -0.85 + 0.58 * lift : -0.82,
+  );
+  prize.rotation.z = 0.13 * S(now * 6);
+  prize.scale.setScalar(kind == "eat" ? 1 - 0.72 * phase : 1);
+}
+
+r.shadowMap.enabled = true;
+r.shadowMap.type = T.PCFSoftShadowMap;
+moon.castShadow = true;
+moon.shadow.mapSize.set(1536, 1536);
+Object.assign(moon.shadow.camera, {
+  left: -9,
+  right: 9,
+  top: 9,
+  bottom: -9,
+  near: 0.2,
+  far: 32,
+});
+moon.shadow.camera.updateProjectionMatrix();
+moon.shadow.normalBias = 0.024;
+moon.shadow.bias = -0.00025;
+for (let parent of [tent, table, car])
+  parent.traverse((m) => {
+    if (m.isMesh && !m.material.transparent) {
+      m.castShadow = true;
+      m.receiveShadow = true;
+    }
+  });
+r.shadowMap.autoUpdate = false;
+r.shadowMap.needsUpdate = true;
+let timber = texture((q, n) => {
+  q.fillStyle = "#ffe1b2";
+  q.fillRect(0, 0, n, n);
+  for (let i = 0; i < 1900; i++) {
+    let y = rand() * n;
+    q.strokeStyle = "rgba(72,26,8," + rand() * 0.31 + ")";
+    q.beginPath();
+    for (let x = 0; x <= n; x += 6)
+      q.lineTo(x, y + 3 * S(x * 0.025 + y * 0.1) + 2 * C(x * 0.012 + y));
+    q.stroke();
+  }
+});
+mats[wood + "_false"].map = timber;
+mats[0xa46135 + "_false"].map = timber;
+for (let j = 0; j < car.children.length; j++) {
+  let m = car.children[j];
+  if (m.material?.color.getHex() == 0x0c1a2c) {
+    m.material = new T.MeshBasicMaterial({
+      map: texture((q, n) => {
+        let g = q.createLinearGradient(0, 0, 0, n);
+        g.addColorStop(0, "#07182a");
+        g.addColorStop(0.55, "#37576c");
+        g.addColorStop(1, "#0a1324");
+        q.fillStyle = g;
+        q.fillRect(0, 0, n, n);
+        for (let i = 0; i < 52; i++) {
+          q.fillStyle = "#09152299";
+          q.beginPath();
+          q.moveTo(i * 11 - 18, n);
+          q.lineTo(i * 11, 200 + rand() * 265);
+          q.lineTo(i * 11 + 18, n);
+          q.fill();
+        }
+      }),
+    });
+  }
+}
+for (let s of [-1, 1]) {
+  box(car, ink, s * 0.53, 1.42, 1.11, 0.71, 0.039, 0.032).rotation.z = -0.17;
+  box(car, body, s * 1.1, 1.23, -0.36, 0.04, 0.08, 2.9);
+}
+for (let f of flames) scene.remove(f);
+flames.length = 0;
+let blaze = new T.Mesh(
+  new T.PlaneGeometry(1.37, 1.86),
+  new T.ShaderMaterial({
+    uniforms: { tick: { value: 0 } },
+    transparent: true,
+    depthWrite: false,
+    side: T.DoubleSide,
+    vertexShader:
+      "varying vec2 v;void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
+    fragmentShader: `varying vec2 v;uniform float tick;void main(){
+float y=v.y,x=v.x-.5,t=tick*4.;float a=x+.085*y*sin(y*9.-t)+.04*sin(16.*y-1.4*t);
+float f=.38-.43*y-abs(a)+.06*sin(42.*a+t+6.*y)+.05*sin(24.*a-9.*y-t*2.)+.035*cos(t*1.4+61.*a+20.*y);
+vec3 c=mix(vec3(1.,.21,.01),vec3(1.,.84,.19),smoothstep(.0,.15,f));c=mix(c,vec3(1.,1.,.87),smoothstep(.12,.31,f));
+gl_FragColor=vec4(c,smoothstep(-.04,.04,f)*smoothstep(0.,.14,y)*(1.-smoothstep(.8,1.,y)));}`,
+  }),
+);
+scene.add(blaze);
+let smoke = Array.from({ length: 15 }, () =>
+  glow(scene, 0, 0, 0, 1, 0xb7c6d3, 0.13),
+);
+function art() {
+  blaze.visible = F > 0;
+  blaze.material.uniforms.tick.value = now;
+  blaze.rotation.y = yaw;
+  blaze.scale.set(0.59 + F * 0.004, 0.18 + F * 0.006, 1);
+  blaze.position.set(0, 0.21 + 0.92 * blaze.scale.y, 0.07);
+  smoke.forEach((m, i) => {
+    let h = (now * 0.33 + i / 15) % 1;
+    m.position.set(
+      0.18 * S(h * 7 + now) + h * h * (storm() ? 3 : 0.68),
+      0.67 + 3.8 * h,
+      0.14 * C(i),
+    );
+    m.scale.setScalar(0.6 + h * 2);
+    m.material.opacity = (0.13 * (1 - h) * F) / 100;
+  });
+}
+
+let chair = group(-1.26, 2.65, 2.7),
+  seat = 0,
+  pose,
+  lan = true,
+  recipe = 0,
+  stew = null,
+  pantry,
+  patches = [],
+  served = 0;
+shadow(chair, 0, 0, 1.6, 1.3);
+for (let s of [-1, 1]) {
+  for (let t of [-1, 1])
+    box(chair, 0xab6736, s * 0.4, 0.325, 0, 0.047, 0.79, 0.047).rotation.x =
+      t * 0.78;
+  box(chair, wood, s * 0.4, 0.665, 0, 0.088, 0.063, 0.87);
+  box(chair, wood, s * 0.39, 0.86, -0.36, 0.05, 1.02, 0.054).rotation.x = -0.24;
+}
+box(chair, 0xad7647, 0, 0.47, 0, 0.81, 0.063, 0.64);
+box(chair, 0x9e663c, 0, 0.94, -0.38, 0.76, 0.82, 0.061).rotation.x = -0.24;
+for (let j = 0; j < 5; j++)
+  box(
+    chair,
+    j % 2 ? 0x754021 : 0xe1aa65,
+    0,
+    1.04 + j * 0.042,
+    -0.36 - j * 0.01,
+    0.76,
+    0.022,
+    0.067,
+  ).rotation.x = -0.24;
+let torch = light(0, 0, 0, 0xffd69f, 0, 5);
+let burner = group(0, 0);
+table.add(burner);
+burner.position.set(0, 0.63, -0.09);
+box(burner, 0x42605b, 0, 0, 0, 0.47, 0.083, 0.38);
+obj(burner, disc, ink, 0, 0.066, 0, 0.165, 0.065, 0.165);
+let gas = obj(burner, disc, 0x65cfff, 0, 0.119, 0, 0.124, 0.067, 0.124, true);
+obj(burner, disc, 0x95a6b1, 0, 0.219, 0, 0.18, 0.167, 0.18);
+for (let s of [-1, 1])
+  box(burner, ink, s * 0.211, 0.24, 0, 0.105, 0.049, 0.072);
+let broth = obj(burner, disc, 0xc97832, 0, 0.305, 0, 0.164, 0.01, 0.164, true);
+let bits = Array.from({ length: 14 }, (_, i) =>
+  obj(
+    burner,
+    rock,
+    [0x819740, 0xffbe6d, 0xf3ddd1][i % 3],
+    0.12 * C(i * 2),
+    0.31,
+    0.12 * S(i * 4),
+    0.027,
+    0.017,
+    0.025,
+    true,
+  ),
+);
+let spoon = box(burner, wood, 0.137, 0.43, 0, 0.029, 0.42, 0.023);
+spoon.rotation.z = -0.52;
+let bowl = new T.Group();
+cam.add(bowl);
+obj(
+  bowl,
+  new T.CylinderGeometry(0.16, 0.08, 0.135, 24),
+  0xd6b998,
+  0,
+  0,
+  0,
+  1,
+  1,
+  1,
+  true,
+);
+obj(bowl, disc, 0xef9837, 0, 0.07, 0, 0.151, 0.01, 0.151, true);
+for (let i = 0; i < 10; i++)
+  obj(
+    bowl,
+    rock,
+    i % 2 ? 0xffdd8f : 0x7c9841,
+    0.11 * C(i * 4),
+    0.079,
+    0.11 * S(i * 2),
+    0.031,
+    0.016,
+    0.023,
+    true,
+  );
+const recipes = [
+  ["감자 수프", [1, 0, 0], 6, 33, 17, "감자 1"],
+  ["버섯 크림스튜", [1, 1, 0], 8, 54, 28, "감자 1 · 버섯 1"],
+  ["생선 매운탕", [0, 1, 1], 9, 72, 39, "버섯 1 · 생선 1"],
+  ["북쪽 숲 차우더", [1, 1, 1], 11, 95, 48, "감자 1 · 버섯 1 · 생선 1"],
+];
+function resetLife() {
+  seat = 0;
+  recipe = 0;
+  stew = null;
+  served = 0;
+  lan = true;
+  pantry = [3, 1];
+  patches.forEach((g) => {
+    g.visible = true;
+    g.grow = 0;
+  });
+}
+resetLife();
+function sit(n) {
+  if (!seat) {
+    pose = [yaw, pitch];
+    seat = n;
+    yaw = n == 6 ? -0.445 : tent.rotation.y + P;
+    pitch = n == 6 ? -0.13 : -0.03;
+  } else {
+    seat = 0;
+    [yaw, pitch] = pose;
+  }
+  keys = {};
+  until = 0;
+}
+function prepare() {
+  let v = recipes[recipe];
+  if (!stew) {
+    let [a, b, c] = v[1];
+    if ((!cozy && (pantry[0] < a || pantry[1] < b)) || bag.length < c)
+      return say("재료 부족 · 눈밭에서 버섯을 찾거나 연못에서 낚아 보세요.");
+    if (!cozy) {
+      pantry[0] -= a;
+      pantry[1] -= b;
+    }
+    if (c) {
+      bag.shift();
+      fish = bag.length;
+    }
+    focusMode = true;
+    let tint = [0xffc464, 0xc39870, 0xe44b18, 0xffe3b4][recipe];
+    if (!broth.userData.own) {
+      broth.material = broth.material.clone();
+      broth.userData.own = true;
+    }
+    broth.material.color.set(tint);
+    bowl.children[1].material = broth.material;
+    stew = { time: 0, mixed: false, done: false, perfect: false };
+    tone(480);
+    return;
+  }
+  if (stew.done) {
+    if (anim > now) return;
+    let bonus = stew.perfect ? 1 : 0.65;
+    food = Math.min(100, food + v[3] * bonus);
+    H = Math.min(100, H + v[4] * bonus);
+    warm = stew.perfect ? 45 : 20;
+    buff = warm;
+    served++;
+    meals++;
+    lastDish = recipe;
+    gesture("bowl", 2.7);
+    say(v[0] + " 한 그릇 · 온기 " + warm + "초");
+    stew = null;
+    return;
+  }
+  if (stew.time >= v[2]) {
+    stew.done = true;
+    tone(810);
+    return;
+  }
+  if (stew.time >= v[2] * 0.35 && stew.time <= v[2] * 0.78) {
+    stew.perfect = true;
+    tone(590);
+    say("잘 저었어요. 풍미가 깊어집니다.");
+  } else say("진행률 35~78% 사이에 저어 주세요.");
+}
+function lifeAction() {
+  if (seat) return sit();
+  if (near == 6) return sit(near);
+  if (near == 3) return toggle7();
+  if (near == 7) return prepare();
+  if (near >= 8) {
+    let g = patches[near - 8];
+    if (!g.visible) return;
+    g.visible = false;
+    g.grow = now + 45;
+    pantry[1] += 2;
+    tone(620);
+    say("버섯 2개를 챙겼어요. 테이블에서 요리해 보세요.");
+  }
+}
+function other() {
+  if (nap9 || state != 1 || work7 || editing) return;
+  if (near == 7 && !stew) recipe = (recipe + 1) % recipes.length;
+  if (in8(x, z)) {
+    if ((grill && !grill.plate && !burnt()) || (stew && !stew.done))
+      return say("조리를 끝내고 쉬세요.");
+    if (F < 45) return say("불을 45% 이상 키워 주세요.");
+    startNap9();
+  }
+}
+$("other").onclick = other;
+$("lamp").onclick = () => (lan = !lan);
+function life(dt) {
+  let playing = state == 1,
+    v = recipes[recipe];
+  if (seat) {
+    if (seat == 6) cam.position.set(-1.26, 1.1, 2.65);
+    else cam.position.copy(tent.localToWorld(new T.Vector3(0, 0.95, -0.86)));
+    sky.position.copy(cam.position);
+  }
+  torch.position.copy(cam.position);
+  torch.intensity = lan && playing ? 1.35 : 0;
+  $("lamp").hidden = !playing;
+  $("lamp").textContent = lan ? "L 등 끄기" : "L 등 켜기";
+  if (seat && state == 1 && H < 20 && now > until)
+    $("msg").textContent = "체온이 낮아요. 따뜻한 음식이나 차가 필요해요.";
+  if (playing && seat == 6 && F > 35)
+    H = Math.min(100, H + dt * (placed(12) ? 1.65 : 0.9));
+  if (playing && stew && !stew.done)
+    stew.time = Math.min(v[2], stew.time + dt * (placed(7) ? 4 / 3 : 1));
+  patches.forEach((g) => {
+    if (!g.visible && now >= g.grow) g.visible = true;
+  });
+  broth.visible = !!stew;
+  gas.visible = stew && !stew.done;
+  bits.forEach((m, i) => {
+    m.visible = !!stew;
+    m.position.y = 0.31 + 0.007 * S(i + now * 5);
+  });
+  spoon.rotation.z = stew?.perfect ? -0.34 + 0.35 * S(now * 4) : -0.52;
+  mist.forEach((m, i) => {
+    m.visible = !!stew;
+    let a = (now * 0.6 + i / 8) % 1;
+    m.position.set(0.035 * S(i + now), 0.96 + 0.54 * a, -0.09);
+  });
+  bowl.visible = kind == "bowl" && now < anim && playing;
+  if (bowl.visible) {
+    let a = S((P * (now - startTime)) / 2.7);
+    bowl.position.set(0, -0.51 + 0.35 * a, -0.71 + 0.4 * a);
+    bowl.rotation.x = 0.38 * a;
+    prize.visible = false;
+  }
+  $("other").hidden = !(in8(x, z) || (near == 7 && !stew));
+  $("other").textContent = in8(x, z) ? "B　텐트에서 30분 쉬기" : "B　다음 메뉴";
+  if (!playing) return;
+  if (near == 3 || near >= 6) {
+    $("act").textContent =
+      "E　" +
+      (seat
+        ? "일어나기"
+        : near == 6
+          ? "의자에 앉기"
+          : near == 3
+            ? "가구 배치"
+            : near == 7
+              ? !stew
+                ? "재료 넣기"
+                : stew.done
+                  ? "먹기"
+                  : stew.time >= v[2]
+                    ? "그릇에 담기"
+                    : "젓기"
+              : "버섯 채집");
+    if (now > until && H >= 20)
+      $("msg").textContent =
+        seat == 3
+          ? "침낭 위에서 눈 내리는 숲을 바라봅니다"
+          : seat == 6
+            ? "불이 35% 이상이면 앉아서 몸을 녹일 수 있어요"
+            : near == 3
+              ? "텐트 안 · 걸어서 나가거나 B로 휴식"
+              : near == 7
+                ? "캠핑 버너 · 35~78%에 저으면 온기가 오래가요"
+                : near >= 8
+                  ? "눈 속에서 버섯을 발견했어요"
+                  : "E로 쉬어 가세요";
+  }
+  if (near == 7 || stew) {
+    let status = $("status");
+    status.hidden = false;
+    status.innerHTML +=
+      '<div style="color:#ffda9c">' +
+      v[0] +
+      "　" +
+      (!stew
+        ? v[5]
+        : stew.done
+          ? "식사 준비 완료"
+          : stew.time >= v[2]
+            ? "완성 · 테이블에서 담기"
+            : Math.floor((stew.time / v[2]) * 100) +
+              "% " +
+              (stew.perfect ? "잘 저음" : "저어 주세요")) +
+      "</div>" +
+      (stew ? bar((stew.time / v[2]) * 100, "#ffbc74") : "") +
+      (near == 7
+        ? (cozy
+            ? "감자와 버섯 무제한"
+            : "감자 " + pantry[0] + " · 버섯 " + pantry[1]) +
+          " · 생선 " +
+          bag.length
+        : "");
+  }
+  if (playing && !seat && near == 0 && now > until && !storm() && F > 40)
+    $("msg").textContent = "테이블에서 요리 · 의자에서 불멍 · 텐트에서 휴식";
+}
+
+let focusMode = false,
+  lastDish = 0;
+const tau = P * 2;
+function node(parent, x = 0, y = 0, z = 0) {
+  let g = new T.Group();
+  parent.add(g);
+  g.position.set(x, y, z);
+  return g;
+}
+function mesh(p, g, m, x = 0, y = 0, z = 0) {
+  let o = new T.Mesh(g, m);
+  o.position.set(x, y, z);
+  p.add(o);
+  return o;
+}
+function glaze(col, rough = 0.45, metal = 0.02) {
+  return new T.MeshStandardMaterial({
+    color: col,
+    emissive: col,
+    emissiveIntensity: 0.26,
+    roughness: rough,
+    metalness: metal,
+    side: T.DoubleSide,
+  });
+}
+function ring(p, x, y, z, r, w, color) {
+  let o = mesh(
+    p,
+    new T.TorusGeometry(r, w, 8, 54),
+    glaze(color, 0.28, 0.35),
+    x,
+    y,
+    z,
+  );
+  o.rotation.x = P / 2;
+  return o;
+}
+function turn(p, points, col) {
+  return mesh(
+    p,
+    new T.LatheGeometry(
+      points.map((a) => new T.Vector2(...a)),
+      64,
+    ),
+    glaze(col, 0.26),
+  );
+}
+function oval(p, col, x, y, z, a, b, c) {
+  let o = mesh(p, soft, glaze(col), x, y, z);
+  o.scale.set(a, b, c);
+  return o;
+}
+function dab(q, x, y, a, b, color, angle = 0) {
+  q.fillStyle = color;
+  q.beginPath();
+  q.ellipse(x, y, a, b, angle, 0, tau);
+  q.fill();
+}
+function roundVeg(parent, x, z, h, col, w, d) {
+  let g = new T.BoxGeometry(2, 2, 2, 6, 6, 6),
+    v = g.attributes.position;
+  for (let j = 0; j < v.count; j++) {
+    let a = new T.Vector3().fromBufferAttribute(v, j),
+      b = a.clone().clampScalar(-0.6, 0.6);
+    a.sub(b).normalize().multiplyScalar(0.4).add(b);
+    v.setXYZ(j, a.x, a.y, a.z);
+  }
+  g.computeVertexNormals();
+  let m = mesh(parent, g, glaze(col, 0.32), x, h, z);
+  m.scale.set(w, w * 0.64, d);
+  m.rotation.set(rand() * 0.6, rand() * P, rand() * 0.44);
+  return m;
+}
+let soups = [];
+for (let i = 0; i < 4; i++) {
+  let tex = texture((q, n) => {
+    let col = ["#efa525", "#a05d31", "#b31b06", "#cd7936"][i],
+      oil = ["#fff4ad", "#ffe0a1", "#ff912e", "#fff4d1"][i];
+    q.fillStyle = col;
+    q.fillRect(0, 0, n, n);
+    for (let j = 0; j < 850; j++) {
+      let x = rand() * n,
+        y = rand() * n,
+        a = rand() * 75,
+        g = q.createRadialGradient(x, y, 0, x, y, a + 0.1);
+      g.addColorStop(0, j % 5 ? oil + "50" : "#621b0833");
+      g.addColorStop(1, oil + "00");
+      dab(q, x, y, a, a, g);
+    }
+    for (let j = 0; j < 1800; j++) {
+      let x = rand() * n,
+        y = rand() * n,
+        a = 0.45 + rand() ** 5 * 10;
+      dab(q, x, y, a, a, "#7930004d");
+      dab(q, x, y - 1, a * 0.86, a * 0.86, oil + "8a");
+      dab(
+        q,
+        x - a * 0.32,
+        y - a * 0.43,
+        a * 0.36,
+        a * 0.17,
+        "#ffffffb0",
+        -0.45,
+      );
+    }
+    for (let j = 0; j < 650; j++) {
+      let a = rand() * tau,
+        r = rand() * 254;
+      dab(
+        q,
+        256 + C(a) * r,
+        256 + S(a) * r,
+        rand() * 3,
+        rand() * 1.6,
+        j % 3 ? "#4718079b" : "#486526",
+        a,
+      );
+    }
+    if (i != 2) {
+      q.strokeStyle = "#fff3c489";
+      q.lineWidth = 5;
+      q.beginPath();
+      for (let a = 0; a < 15; a += 0.04)
+        q.lineTo(256 + (12 * a + 10 * S(a * 3)) * C(a), 256 + 12 * a * S(a));
+      q.stroke();
+    }
+    let edge = q.createRadialGradient(256, 256, 175, 256, 256, 257);
+    edge.addColorStop(0, "#43140000");
+    edge.addColorStop(1, "#491700aa");
+    q.fillStyle = edge;
+    q.fillRect(0, 0, n, n);
+  });
+  let dish = new T.Group();
+  soups.push(dish);
+  let top = mesh(
+    dish,
+    new T.CircleGeometry(0.169, 80),
+    new T.MeshBasicMaterial({ map: tex }),
+  );
+  top.rotation.x = -P / 2;
+  for (let j = 0; j < 15; j++) {
+    let a = j * 2.4 + i * 0.8,
+      r = 0.033 * Math.sqrt(j + 1),
+      x = r * C(a),
+      z = r * S(a);
+    if ((i == 1 || i == 3) && j % 3 == 0) {
+      let m = node(dish, x, 0.007, z);
+      m.rotation.set(-0.4 + rand() * 0.8, a, 0.68);
+      oval(m, 0xffdfaa, 0, 0, 0, 0.011, 0.022, 0.012);
+      oval(m, 0x7e3819, 0, 0.017, 0, 0.03, 0.015, 0.027);
+      oval(m, 0xc28447, 0.002, 0.023, 0, 0.025, 0.011, 0.023);
+    } else if (i >= 2 && j % 3 == 1) {
+      let m = node(dish, x, 0.004, z);
+      m.rotation.y = a;
+      roundVeg(m, 0, 0, 0.002, 0xff9466, 0.031, 0.019).rotation.set(0, 0, 0);
+      for (let l = -1; l <= 1; l++)
+        box(
+          m,
+          0xffd7ae,
+          l * 0.013,
+          0.022,
+          0,
+          0.003,
+          0.002,
+          0.029,
+          true,
+        ).rotation.y = -0.36;
+    } else
+      roundVeg(
+        dish,
+        x,
+        z,
+        0.001,
+        j % 4 == 2 ? 0xff681b : i == 2 ? 0xffe4af : 0xffcf64,
+        0.016 + rand() * 0.009,
+        0.019,
+      );
+  }
+  for (let j = 0; j < 20; j++) {
+    let a = j * 2.4,
+      r = 0.121 * Math.sqrt(rand()),
+      m = node(dish, r * C(a), 0.023 + rand() * 0.008, r * S(a));
+    m.rotation.set(rand() * 0.6, a, rand() * 0.7);
+    if (j % 2 == 0) {
+      let t = ring(
+        m,
+        0,
+        0,
+        0,
+        0.009,
+        0.0027,
+        i == 2 && j % 4 ? 0xcc2207 : 0x6ca932,
+      );
+      t.scale.y = 0.72;
+    } else oval(m, 0x377328, 0, 0, 0, 0.017, 0.003, 0.006);
+  }
+  for (let j = 0; j < 7; j++) {
+    let m = node(dish, 0, 0.043, 0);
+    m.rotation.y = j * 0.89;
+    oval(
+      m,
+      j % 2 ? 0x599f2e : 0x296526,
+      0.021,
+      0,
+      0,
+      0.023,
+      0.004,
+      0.01,
+    ).rotation.z = 0.24;
+  }
+}
+let serving = node(burner, 0, 0.29, 0),
+  eating = node(bowl, 0, 0.058, 0);
+eating.scale.setScalar(0.9);
+bowl.children.slice(0, 12).forEach((m) => (m.visible = false));
+turn(
+  bowl,
+  [
+    [0, -0.08],
+    [0.085, -0.08],
+    [0.12, -0.05],
+    [0.15, 0.015],
+    [0.157, 0.07],
+    [0.149, 0.07],
+    [0.143, 0.01],
+    [0, -0.06],
+  ],
+  0xf8dfae,
+);
+ring(bowl, 0, 0.069, 0, 0.154, 0.005, 0x2f676b);
+for (let j = 0; j < 3; j++)
+  ring(bowl, 0, 0.042 - j * 0.012, 0, 0.154 - 0.002 * j, 0.002, 0x30504a);
+burner.children[3].visible = false;
+turn(
+  burner,
+  [
+    [0, 0.137],
+    [0.145, 0.137],
+    [0.169, 0.149],
+    [0.18, 0.178],
+    [0.18, 0.318],
+    [0.169, 0.318],
+    [0.169, 0.166],
+    [0, 0.166],
+  ],
+  0x96311c,
+);
+ring(burner, 0, 0.317, 0, 0.175, 0.008, 0x302723);
+ring(burner, 0, 0.301, 0, 0.18, 0.0025, 0xe5c796);
+ring(burner, 0, 0.165, 0, 0.177, 0.003, 0xe3a369);
+for (let s of [-1, 1]) {
+  let h = ring(burner, s * 0.206, 0.267, 0, 0.052, 0.009, 0x382516);
+  h.scale.x = 0.86;
+  for (let z of [-0.041, 0.041])
+    oval(burner, 0xeba35d, s * 0.177, 0.264, z, 0.007, 0.009, 0.008);
+}
+let boiling = Array.from({ length: 27 }, (_, j) => {
+  let a = j * 2.4,
+    r = 0.15 * Math.sqrt(rand());
+  return oval(burner, 0xffedbd, r * C(a), 0.29, r * S(a), 0.005, 0.005, 0.005);
+});
+let tendrils = Array.from({ length: 5 }, (_, i) => {
+  let m = mesh(
+    burner,
+    new T.PlaneGeometry(0.15, 0.44),
+    new T.ShaderMaterial({
+      depthWrite: false,
+      transparent: true,
+      side: T.DoubleSide,
+      uniforms: { time: { value: 0 } },
+      vertexShader:
+        "varying vec2 v;void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
+      fragmentShader: `varying vec2 v;uniform float time;void main(){float y=v.y,t=time-y*4.,x=v.x-.5+.21*sin(t+y*8.)+.11*cos(y*9.-t);float s=exp(-x*x*(30.+60.*(1.-y)))*(.55+.44*sin(t*2.))*smoothstep(0.,.15,y)*(1.-y);gl_FragColor=vec4(.98,.95,.87,s*.24);}`,
+    }),
+    0.095 * S(i * 4),
+    0.515,
+    0.08 * C(i * 4),
+  );
+  return m;
+});
+let teaMap = texture((q) => {
+  q.fillStyle = "#77300d";
+  q.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 240; i++) {
+    let a = rand() * tau,
+      r = 240 * rand();
+    dab(
+      q,
+      256 + r * C(a),
+      256 + r * S(a),
+      rand() * 10,
+      rand() * 4,
+      i % 4 ? "#cb691c88" : "#ffc25688",
+      a,
+    );
+  }
+  for (let j = 0; j < 10; j++) {
+    let a = (j * tau) / 10;
+    q.fillStyle = "#ffb535";
+    q.beginPath();
+    q.moveTo(210, 228);
+    q.arc(210, 228, 118, a, a + 0.57);
+    q.fill();
+    q.strokeStyle = "#ffe096";
+    q.lineWidth = 6;
+    q.stroke();
+  }
+});
+for (let p of [mug, table]) {
+  let g = node(p, ...(p == mug ? [0, 0.095, 0] : [-0.35, 0.79, 0.14]));
+  ring(g, 0, 0, 0, 0.088, 0.0045, 0x243b46);
+  mesh(
+    g,
+    new T.CircleGeometry(0.086, 48),
+    new T.MeshBasicMaterial({ map: teaMap }),
+  ).rotation.x = -P / 2;
+  for (let i = 0; i < 3; i++)
+    oval(
+      g,
+      0x4d8931,
+      0.026 + i * 0.008,
+      0.003,
+      0.015 * i,
+      0.022,
+      0.003,
+      0.01,
+    ).rotation.y = i;
+}
+
+let skins = [];
+for (let i = 0; i < 9; i++) {
+  let map = texture((q) => {
+    let g = q.createLinearGradient(0, 0, 0, 512);
+    [
+      ["#264767", "#87b4d9", "#effcf9"],
+      ["#604026", "#d79837", "#ffe9ac"],
+      ["#284440", "#ee8498", "#f7e8d5"],
+      ["#143540", "#78b5bd", "#ffdb95"],
+      ["#233315", "#728544", "#f5eccb"],
+      ["#333083", "#31efcc", "#ecc7fd"],
+      ["#5c2008", "#f1a038", "#ffd484"],
+      ["#311a0d", "#ae4c11", "#dc994e"],
+      ["#110a07", "#412219", "#190e08"],
+    ][i].forEach((c, k) => g.addColorStop(k * 0.5, c));
+    q.fillStyle = g;
+    q.fillRect(0, 0, 512, 512);
+    for (let y = 0; y < 512; y += 15)
+      for (let x = 0; x < 512; x += 9) {
+        q.strokeStyle = rand() < 0.5 ? "#ffffff47" : "#34160e42";
+        q.lineWidth = 1.6;
+        q.beginPath();
+        q.arc(x + (y % 2) * 4, y, 9, 1.9, 4.4);
+        q.stroke();
+      }
+    if (i == 3)
+      for (let x = 20; x < 440; x += 52) dab(q, x, 213, 20, 66, "#113e56ac");
+    for (let j = 0; j < 650; j++) {
+      let r = rand() * (i == 4 ? 7 : 4);
+      dab(
+        q,
+        rand() * 510,
+        rand() * 380,
+        r,
+        r * 1.6,
+        i == 4 || i == 5 ? "#f7f5c0af" : i < 2 ? "#ffffff40" : "#321815aa",
+      );
+    }
+    if (i > 5)
+      for (let j = 0; j < 5; j++) {
+        q.lineWidth = 14;
+        q.strokeStyle = "#411c0e";
+        q.beginPath();
+        q.moveTo(105 + j * 61, 119);
+        q.lineTo(65 + j * 61, 351);
+        q.stroke();
+        q.lineWidth = 4;
+        q.strokeStyle = "#ffc371";
+        q.stroke();
+      }
+  });
+  skins.push(
+    new T.MeshStandardMaterial({
+      map,
+      emissiveMap: map,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.55,
+      roughness: 0.35,
+      side: T.DoubleSide,
+    }),
+  );
+}
+function trout(p) {
+  let g = node(p),
+    v = [],
+    uv = [],
+    indices = [];
+  for (let j = 0; j <= 36; j++) {
+    let u = j / 36,
+      x = u * 0.631 - 0.31,
+      d = 0.19 + 0.81 * Math.pow(S(P * u), 0.72) * (0.64 + u * 0.64);
+    if (j == 36) d = 0.018;
+    for (let i = 0; i <= 24; i++) {
+      let a = (i / 24) * tau;
+      v.push(x, 0.103 * d * C(a), 0.077 * d * S(a));
+      uv.push(u, 0.5 + 0.5 * C(a));
+      if (i * j) {
+        let k = j * 25 + i;
+        indices.push(k, k - 25, k - 1, k - 1, k - 25, k - 26);
+      }
+    }
+  }
+  let geo = new T.BufferGeometry();
+  geo.setAttribute("position", new T.Float32BufferAttribute(v, 3));
+  geo.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  let body = mesh(g, geo, skins[0]);
+  let fins = new T.Group();
+  g.add(fins);
+  for (let path of [
+    [
+      [-0.286, 0],
+      [-0.44, 0.105],
+      [-0.41, 0.008],
+      [-0.45, -0.107],
+    ],
+    [
+      [-0.14, 0.073],
+      [-0.13, 0.155],
+      [0.046, 0.084],
+    ],
+    [
+      [-0.13, -0.074],
+      [-0.145, -0.125],
+      [-0.042, -0.091],
+    ],
+  ]) {
+    let shape = new T.Shape(path.map((a) => new T.Vector2(...a)));
+    mesh(
+      fins,
+      new T.ExtrudeGeometry(shape, { depth: 0.008, bevelEnabled: false }),
+      glaze(0xbb673a),
+    );
+  }
+  for (let side of [-1, 1]) {
+    oval(g, 0xffc05a, 0.231, 0.021, side * 0.051, 0.024, 0.024, 0.012);
+    oval(g, 0x110e0a, 0.234, 0.021, side * 0.061, 0.014, 0.014, 0.008);
+    oval(g, 0xffffff, 0.238, 0.027, side * 0.068, 0.004, 0.004, 0.003);
+    oval(
+      g,
+      0xb37146,
+      0.097,
+      -0.026,
+      side * 0.073,
+      0.069,
+      0.022,
+      0.007,
+    ).rotation.z = 0.3;
+  }
+  g.setStyle = (id, level = 0) => {
+    body.material = skins[level || id];
+    g.scale.y = [0.74, 1.31, 0.98, 1, 0.71, 1.04][id];
+    g.scale.x = [0.78, 0.91, 1, 1, 1.12, 1][id];
+  };
+  return g;
+}
+let caught = trout(prize),
+  cookedFish = trout(roast);
+for (let p of [prize, roast])
+  p.children.slice(0, -1).forEach((m) => (m.visible = false));
+let lake = node(pond);
+let floor = mesh(
+  lake,
+  new T.CircleGeometry(0.915, 80),
+  new T.MeshBasicMaterial({
+    map: texture((q) => {
+      let g = q.createRadialGradient(256, 256, 12, 256, 256, 256);
+      g.addColorStop(0, "#05192f");
+      g.addColorStop(0.8, "#12576d");
+      g.addColorStop(1, "#8fc5d6");
+      q.fillStyle = g;
+      q.fillRect(0, 0, 512, 512);
+      for (let i = 0; i < 170; i++)
+        dab(q, rand() * 512, rand() * 512, rand() * 2, rand() * 2, "#b0fffe6a");
+    }),
+  }),
+  0,
+  0.015,
+  0,
+);
+floor.rotation.x = -P / 2;
+let iceMap = texture((q, n) => {
+  q.fillStyle = "#2c7191";
+  q.fillRect(0, 0, n, n);
+  for (let i = 0; i < 1500; i++) {
+    let x = rand() * n,
+      y = rand() * n,
+      r = rand() * 122 + 0.1,
+      g = q.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, i % 4 ? "#cdffff23" : "#071c412e");
+    g.addColorStop(1, "#72d6ff00");
+    dab(q, x, y, r, r, g);
+  }
+  function crack(x, y, a, l, w) {
+    q.strokeStyle = "rgba(226,254,255," + (0.19 + rand() * 0.5) + ")";
+    q.lineWidth = w;
+    q.beginPath();
+    q.moveTo(x, y);
+    for (let j = 0; j < 9; j++) {
+      let u = a + rand() * 0.58 - 0.29;
+      x += (C(u) * l) / 9;
+      y += (S(u) * l) / 9;
+      q.lineTo(x, y);
+    }
+    q.stroke();
+    if (w > 0.7) {
+      crack(x, y, a - 0.55, l * 0.57, w * 0.57);
+      crack(x, y, a + 0.28, l * 0.78, w * 0.62);
+    }
+  }
+  for (let j = 0; j < 26; j++) {
+    let a = j * 2.4;
+    crack(
+      512 + C(a) * 148,
+      512 + S(a) * 148,
+      a + rand() - 0.5,
+      60 + rand() * 140,
+      rand() * 2 + 0.3,
+    );
+  }
+  for (let i = 0; i < 26000; i++)
+    dab(
+      q,
+      rand() * n,
+      rand() * n,
+      rand() ** 4 * 2 + 0.1,
+      rand() * 2 + 0.1,
+      "#eafaff56",
+    );
+}, 1024);
+let sheet = mesh(
+  lake,
+  new T.RingGeometry(0.86, 2.55, 144),
+  new T.MeshStandardMaterial({
+    map: iceMap,
+    emissiveMap: iceMap,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.32,
+    roughness: 0.23,
+    metalness: 0.14,
+  }),
+  0,
+  0.059,
+  0,
+);
+sheet.rotation.x = -P / 2;
+let lakeWater = mesh(
+  lake,
+  new T.CircleGeometry(0.878, 96),
+  new T.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: { t: { value: 0 }, hit: { value: 0 } },
+    vertexShader:
+      "varying vec2 v;void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
+    fragmentShader: `varying vec2 v;uniform float t,hit;void main(){vec2 p=v-.5;float r=length(p);float n=sin(59.*p.y+t+4.*sin(12.*p.x+t))*.4+.6*sin(137.*p.y-2.*t+sin(p.x*19.+t)*4.);float wave=pow(max(0.,cos(r*108.-t*5.+n*.3)),14.)*(1.-smoothstep(.01,.46,r));float edge=smoothstep(.42,.51,r);float glint=pow(max(0.,n),5.);vec3 c=mix(vec3(.05,.39,.62),vec3(.14,.98,.84),.5+.5*sin(p.x*14.+n+t*.3))+edge*.6+glint*.6+wave;gl_FragColor=vec4(c,.16+edge*.55+glint*.5+wave*(.24+hit*.57));}`,
+  }),
+  0,
+  0.068,
+  0,
+);
+lakeWater.rotation.x = -P / 2;
+let swimmers = [];
+for (let i = 0; i < 3; i++) {
+  let m = node(lake);
+  let f = trout(m);
+  f.setStyle([2, 5, 1][i]);
+  f.rotation.x = P / 2;
+  m.scale.set(0.7, 0.105, 0.65);
+  swimmers.push(m);
+}
+for (let j = 0; j < 91; j++) {
+  let a = j * 2.4,
+    b = 0.898 + rand() * 0.075,
+    w = rand() * 0.065 + 0.03;
+  obj(
+    lake,
+    rock,
+    j % 2 ? 0xb4def2 : 0x83c3dc,
+    C(a) * b,
+    0.066,
+    S(a) * b,
+    w,
+    0.028 + rand() * 0.043,
+    w * 0.76,
+  );
+}
+for (let j = 0; j < 46; j++) {
+  let a = j * 2.4,
+    b = 2.49 + rand() * 0.21;
+  obj(
+    lake,
+    soft,
+    0xb5cfe7,
+    C(a) * b,
+    0.03,
+    S(a) * b,
+    0.25 + rand() * 0.38,
+    0.09 + rand() * 0.16,
+    0.35,
+  );
+}
+let buoy = node(pond);
+bob.visible = false;
+oval(buoy, 0xf63c0b, 0, 0, 0, 0.047, 0.08, 0.047);
+obj(buoy, disc, 0xffeaca, 0, 0.014, 0, 0.05, 0.03, 0.05, true);
+obj(buoy, disc, ink, 0, 0.101, 0, 0.012, 0.11, 0.012);
+obj(buoy, disc, 0xe5ff76, 0, 0.156, 0, 0.014, 0.052, 0.014, true);
+glow(buoy, 0, 0.17, 0, 0.28, 0xdcff58);
+lantern(6.25, 0.1, 1.85);
+for (let i = 0; i < 23; i++) {
+  let a = i * 0.097 - 1.2;
+  let x = lakeX + 2.15 * C(a),
+    z = lakeZ + 2.15 * S(a);
+  if (i % 11 == 0) box(scene, wood, x, 0.73, z, 0.061, 1.46, 0.061);
+  let y = 1.44 - 0.29 * Math.abs(S((i * P) / 11));
+  if (i % 2 == 0) {
+    obj(scene, soft, 0xffcc80, x, y - 0.05, z, 0.043, 0.062, 0.043, true);
+    glow(scene, x, y - 0.05, z, 0.71, 0xffb042);
+  }
+  line([
+    [x, y, z],
+    [
+      lakeX + 2.15 * C(a + 0.097),
+      1.44 - 0.29 * Math.abs(S(((i + 1) * P) / 11)),
+      lakeZ + 2.15 * S(a + 0.097),
+    ],
+  ]);
+}
+
+let lastNear = -1;
+function visual() {
+  let show = state == 1 && [1, 4, 7].includes(near) && !seat;
+  if (keys.w || keys.s || keys.a || keys.d) focusMode = false;
+  if (lastNear != near) {
+    focusMode = false;
+    lastNear = near;
+  }
+  $("detail").hidden = !show;
+  $("detail").textContent = focusMode ? "V　원래 시점" : "V　가까이 보기";
+  let close = show && focusMode && now >= anim;
+  document.body.classList.toggle("macro", close);
+  if (close) {
+    if (near == 7) {
+      cam.position.copy(table.localToWorld(new T.Vector3(0.03, 1.53, 0.43)));
+      cam.lookAt(table.localToWorld(new T.Vector3(0, 0.844, -0.09)));
+    }
+    if (near == 1) {
+      let a = grill?.plate;
+      cam.position.set(a ? 1.39 : 0.34, a ? 1.22 : 1.63, a ? 1.21 : 1.27);
+      cam.lookAt(a ? 1.34 : 0.22, a ? 0.12 : 0.74, 0.43);
+    }
+    if (near == 4) {
+      cam.position.set(lakeX - 1.36, 1.74, lakeZ + 0.57);
+      cam.lookAt(lakeX, -0.18, lakeZ);
+    }
+    sky.position.copy(cam.position);
+  }
+  if (cam.fov != (close ? 51 : 65)) {
+    cam.fov = close ? 51 : 65;
+    cam.updateProjectionMatrix();
+  }
+  torch.intensity = close ? 0.12 : lan && state == 1 ? 1.35 : 0;
+  bits.forEach((m) => (m.visible = false));
+  broth.visible = false;
+  let current = stew ? recipe : lastDish;
+  for (let i = 0; i < 4; i++) {
+    let dish = soups[i];
+    dish.visible = i == current && (bowl.visible || !!stew);
+    if (dish.visible) {
+      let dest = bowl.visible ? eating : serving;
+      if (dish.parent != dest) dest.add(dish);
+      dish.rotation.y = stew && !stew.done ? 0.045 * S(now * 3) : 0;
+    }
+  }
+  if (bowl.visible) {
+    bowl.rotation.x = 0.52;
+    bowl.position.z -= 0.085;
+  }
+  spoon.visible = !!stew && !stew.done;
+  tendrils.forEach((m, i) => {
+    m.visible = !!stew;
+    m.material.uniforms.time.value = now * 1.6 + i * 5;
+    m.rotation.y = close ? 0.31 : yaw + 0.45;
+  });
+  boiling.forEach((m, j) => {
+    let a = (now * 0.91 + j * 0.384) % 1;
+    m.visible = !!stew && !stew.done;
+    m.scale.setScalar(0.001 + 0.007 * S(a * P));
+    m.position.y = 0.289 + 0.004 * a;
+  });
+  if (grill) {
+    let a = grill.heat[1 - grill.side];
+    cookedFish.setStyle(grill.id, burnt() ? 8 : a >= 122 ? 7 : a >= 68 ? 6 : 0);
+    roast.rotation.x = grill.side * P - P / 2;
+    roast.position.y = grill.plate ? 0.257 : 0.85;
+  }
+  lakeWater.material.uniforms.t.value = now;
+  lakeWater.material.uniforms.hit.value =
+    stage == 2 || (stage == 1 && now >= bite) ? 1 : 0;
+  swimmers.forEach((m, i) => {
+    let a = now * (0.53 + i * 0.11) + i * 2.08,
+      b = 0.29 + i * 0.129;
+    m.position.set(b * C(a), 0.042, b * S(a));
+    m.rotation.y = -a - P / 2 + 0.14 * S(now * 6 + i);
+  });
+  buoy.position.y = bob.position.y - 0.024;
+  buoy.rotation.z = 0.09 * S(now * 4);
+  if (stage) {
+    let a = pole.localToWorld(new T.Vector3(0, 0, -0.59)),
+      points = cord.geometry.attributes.position;
+    points.setXYZ(0, a.x, a.y, a.z);
+    points.setXYZ(1, lakeX, buoy.position.y + 0.16, lakeZ);
+    points.needsUpdate = true;
+  }
+}
+$("detail").onclick = () => (focusMode = !focusMode);
+
+let stand = node(scene, 1.34, 0.075, 0.43);
+box(stand, wood, 0, 0, 0, 0.97, 0.15, 0.53);
+let garnish = node(scene, 0.87, 0.188, 0.43);
+let lemonSkin = texture((q) => {
+  dab(q, 256, 256, 256, 256, "#ffca22");
+  dab(q, 256, 256, 239, 239, "#fff5a8");
+  for (let j = 0; j < 10; j++) {
+    let a = (j * tau) / 10;
+    q.fillStyle = "#ffb412";
+    q.beginPath();
+    q.moveTo(256, 256);
+    q.arc(256, 256, 218, a + 0.025, a + 0.596);
+    q.fill();
+    for (let k = 0; k < 60; k++) {
+      let b = a + 0.07 + rand() * 0.47,
+        r = rand() * 169 + 23;
+      dab(q, 256 + C(b) * r, 256 + S(b) * r, rand() * 21, 3, "#fff7b67d", b);
+    }
+  }
+});
+function lemon(p, x, y, z, a) {
+  let g = node(p, x, y, z);
+  g.rotation.z = a;
+  obj(g, disc, 0xfbc823, 0, 0, 0, 0.066, 0.016, 0.066, true);
+  mesh(
+    g,
+    new T.CircleGeometry(0.066, 48),
+    new T.MeshBasicMaterial({ map: lemonSkin }),
+    0,
+    0.0086,
+    0,
+  ).rotation.x = -P / 2;
+}
+lemon(garnish, 0.194, 0.008, 0.111, 0.04);
+lemon(garnish, 0.113, 0.019, 0.125, -0.13);
+for (let j = 0; j < 12; j++) {
+  let a = j * 2.4;
+  oval(
+    garnish,
+    j % 2 ? 0x428b24 : 0x79a92b,
+    -0.185 + 0.06 * C(a),
+    0.018 + 0.009 * S(j),
+    0.125 + 0.025 * S(a),
+    0.057,
+    0.009,
+    0.019,
+  ).rotation.y = a;
+}
+for (let i = 0; i < 3; i++)
+  oval(
+    garnish,
+    0xd43616,
+    -0.081 + 0.047 * i,
+    0.024,
+    0.154 + 0.014 * C(i),
+    0.027,
+    0.025,
+    0.027,
+  );
+let rim = ring(garnish, 0, 0, 0, 0.447, 0.007, 0x2b606c);
+rim.scale.y = 0.523;
+let fishsmoke = Array.from({ length: 4 }, (_, i) => {
+  let m = tendrils[0].clone();
+  m.material = m.material.clone();
+  scene.add(m);
+  return m;
+});
+for (let j = 0; j < 6; j++) {
+  let a = j * 0.016;
+  box(gridIron8, ink, -0.12 + j * 0.143, 0.735, 0.43, 0.017, 0.016, 0.36);
+}
+let drift = [];
+for (let i = 0; i < 50; i++) {
+  let a = rand() * tau,
+    b = 0.5 * rand() + 0.23;
+  let m = oval(lake, 0xc1fff4, b * C(a), 0.05, b * S(a), 0.005, 0.003, 0.005);
+  drift.push(m);
+}
+function detailArt() {
+  garnish.visible = Boolean(grill && grill.plate);
+  plate.position.x = garnish.position.x = 1.34;
+  stand.visible = garnish.visible;
+  if (garnish.visible) roast.position.x = 1.34;
+  if (grill) {
+    roast.rotation.x = grill.side * P - 1.3;
+    roast.position.y = grill.plate ? 0.274 : 0.858;
+  }
+  fishsmoke.forEach((m, i) => {
+    m.visible = !!grill && (grill.plate || F > 20);
+    m.position.copy(roast.position);
+    m.position.x += 0.119 * (i - 1.5);
+    m.position.y += 0.25;
+    m.material.uniforms.time.value = now * 1.5 + 3 * i;
+    m.rotation.y = focusMode ? 0 : yaw;
+  });
+  drift.forEach((m, i) => {
+    let h = (i * 0.49 + now * 0.5) % 1;
+    m.position.y = 0.021 + 0.044 * h;
+    m.scale.setScalar(0.007 * S(h * P));
+  });
+}
+
+const lodge = tent;
+let layout = {
+    cloth: 0,
+    light: 0,
+    rug: true,
+    festoon: true,
+    sky: 0,
+    awning: true,
+  },
+  editing = false,
+  indoors = false,
+  oldPose,
+  oldFocus,
+  editingYaw = 0;
+try {
+  let v = JSON.parse(localStorage.getItem("auroraCanvas8"));
+  if (v) Object.assign(layout, v);
+} catch {}
+
+let cedar = texture((q, n) => {
+  q.fillStyle = "#cb824b";
+  q.fillRect(0, 0, n, n);
+  for (let i = 0; i < 2200; i++) {
+    let y = rand() * n;
+    q.strokeStyle = rand() < 0.6 ? "#42190725" : "#ffe5ac21";
+    q.beginPath();
+    for (let j = 0; j < 513; j += 5)
+      q.lineTo(
+        j,
+        y + 2 * S(j * 0.039 + y * 0.05) + 3 * C(j * 0.012 + y * 0.041) + rand(),
+      );
+    q.stroke();
+  }
+  for (let j = 0; j < 6; j++) {
+    let x = rand() * n,
+      y = rand() * n;
+    for (let a = 0; a < 7; a++)
+      dab(q, x, y, 21 - a * 2, 6 - a * 0.65, a % 2 ? "#d5874c50" : "#501a0940");
+  }
+});
+let pine = new T.MeshStandardMaterial({
+    map: cedar,
+    bumpMap: cedar,
+    bumpScale: 0.008,
+    roughness: 0.68,
+    emissive: 0x301206,
+    emissiveIntensity: 0.38,
+  }),
+  sill = glaze(0x48261a),
+  metal = glaze(0x182d36, 0.3, 0.42),
+  snowcap = glaze(0xb4d2ed),
+  linen = glaze(0xb44524),
+  trim = glaze(0xffdfad);
+let crystal = new T.MeshPhysicalMaterial({
+  color: 0x6dcced,
+  side: T.DoubleSide,
+  transparent: true,
+  opacity: 0.14,
+  depthWrite: false,
+  roughness: 0.09,
+  metalness: 0.22,
+  clearcoat: 0.9,
+});
+function plank(g, mat, x, y, z, w, h, l) {
+  let o = mesh(g, cube, mat, x, y, z);
+  o.scale.set(w, h, l);
+  return o;
+}
+let spar = new T.CylinderGeometry(1, 1, 1, 10);
+function beam(g, a, b, radius, mat) {
+  let A = new T.Vector3(...a),
+    B = new T.Vector3(...b),
+    D = B.clone().sub(A),
+    o = mesh(g, spar, mat);
+  o.position.copy(A.lerp(B, 0.5));
+  o.scale.set(radius, D.length(), radius);
+  o.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), D.normalize());
+  return o;
+}
+const width8 = 3.62,
+  depth8 = 2.94,
+  platform8 = node(tent, 0, 0.064, 0),
+  fly8 = node(tent),
+  pole8 = node(tent),
+  lights8 = node(tent),
+  rug8 = node(tent),
+  awning8 = node(tent);
+const skin8 = texture((q, n) => {
+  let g = q.createLinearGradient(0, 0, 0, n);
+  g.addColorStop(0, "#93614e");
+  g.addColorStop(0.38, "#ffdaa0");
+  g.addColorStop(0.8, "#efa76a");
+  g.addColorStop(1, "#8f503d");
+  q.fillStyle = g;
+  q.fillRect(0, 0, n, n);
+  for (let j = 0; j < 512; j += 3) {
+    q.fillStyle = "#21191215";
+    q.fillRect(j, 0, 1, 512);
+    q.fillRect(0, j, 512, 1);
+  }
+  for (let j = 0; j < 100; j++) {
+    let x = rand() * n;
+    q.fillStyle = "#32180a0d";
+    q.beginPath();
+    q.moveTo(x, 512);
+    q.lineTo(x + rand() * 36, 512);
+    q.lineTo(x + rand() * 66, 512 - rand() * 255);
+    q.fill();
+  }
+  for (let j of [3, 8, 501, 507]) {
+    q.fillStyle = "#40271488";
+    q.fillRect(j, 0, 2, n);
+  }
+});
+let fabric8 = new T.MeshBasicMaterial({ map: skin8, side: T.DoubleSide }),
+  roof8 = fabric8.clone(),
+  braid8 = new T.MeshBasicMaterial({ color: 0x3a2521 }),
+  floor8 = glaze(0x7b4b38);
+let woven8 = texture((q, n) => {
+  q.fillStyle = "#86412a";
+  q.fillRect(0, 0, n, n);
+  for (let j = 0; j < 512; j += 5) {
+    q.fillStyle = j % 2 ? "#fff6d11a" : "#260f0f40";
+    q.fillRect(0, j, n, 2);
+  }
+  for (let j = 0; j < 7; j++) {
+    q.fillStyle = ["#f1b86d", "#235158", "#c75c38"][j % 3];
+    q.fillRect(0, 18 + j * 7, n, 4);
+    q.fillRect(0, 490 - j * 7, n, 4);
+  }
+  for (let x = 0; x < n; x += 128)
+    for (let y of [128, 256, 384]) {
+      q.save();
+      q.translate(x + 64, y);
+      q.rotate(P / 4);
+      for (let j of [76, 54, 36, 21]) {
+        q.fillStyle =
+          j == 76
+            ? "#eebd83"
+            : j == 54
+              ? "#28515b"
+              : j == 36
+                ? "#b54a21"
+                : "#efc887";
+        q.fillRect(-j / 2, -j / 2, j, j);
+      }
+      q.restore();
+    }
+});
+let mat8 = new T.MeshBasicMaterial({ map: woven8 });
+let mainRug8 = mesh(rug8, new T.PlaneGeometry(4.01, 3.7), mat8, 0, 0.081, 0.37);
+mainRug8.rotation.x = -P / 2;
+plank(tent, floor8, 0, 0.022, 0, 7.32, 0.078, 6.03);
+function cloth8(g, m, A, B, C, D) {
+  let geo = new T.BufferGeometry();
+  geo.setAttribute(
+    "position",
+    new T.Float32BufferAttribute([A, B, C, A, C, D].flat(), 3),
+  );
+  geo.setAttribute(
+    "uv",
+    new T.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1], 2),
+  );
+  geo.computeVertexNormals();
+  return mesh(g, geo, m);
+}
+for (let s of [-1, 1]) {
+  let x = s * width8,
+    Z = depth8;
+  for (let z of [-Z, 0, Z]) {
+    beam(pole8, [x, 0, z], [x * 0.91, 1.99, z], 0.041, metal);
+    beam(pole8, [x * 0.91, 1.99, z], [0, 3.48, z], 0.05, metal);
+  }
+  for (let j = 0; j < 3; j++) {
+    let start = -Z + (2 * Z * j) / 3,
+      stop = start + (2 * Z) / 3;
+    cloth8(
+      fly8,
+      fabric8,
+      [x, 0, start],
+      [x, 0, stop],
+      [x * 0.91, 2, stop],
+      [x * 0.91, 2, start],
+    );
+    cloth8(
+      fly8,
+      roof8,
+      [x * 0.96, 1.93, start - 0.08],
+      [x * 0.96, 1.93, stop + 0.08],
+      [0, 3.51, stop + 0.08],
+      [0, 3.51, start - 0.08],
+    );
+  }
+  cloth8(
+    fly8,
+    fabric8,
+    [x, 0, -Z],
+    [s * 1.55, 0, -Z],
+    [s * 1.55, 2.77, -Z],
+    [x * 0.91, 2, -Z],
+  );
+  cloth8(
+    fly8,
+    fabric8,
+    [s * 1.55, 0, -Z],
+    [0, 0, -Z],
+    [0, 0.93, -Z],
+    [s * 1.55, 0.93, -Z],
+  );
+  cloth8(
+    fly8,
+    roof8,
+    [s * 1.55, 2.12, -Z],
+    [0, 2.12, -Z],
+    [0, 3.48, -Z],
+    [s * 1.55, 2.77, -Z],
+  );
+  plank(pole8, metal, s * 1.55, 1.52, -Z, 0.083, 1.27, 0.083);
+  for (let k = 0; k < 5; k++)
+    beam(
+      pole8,
+      [s * (1.55 + 0.081 * k), 0.18, -Z + 0.084],
+      [s * (1.55 + 0.081 * k), 2.42, -Z + 0.084],
+      0.063,
+      k % 2 ? fabric8 : roof8,
+    );
+  plank(pole8, metal, s * 1.72, 1.23, -Z + 0.16, 0.44, 0.059, 0.032);
+  for (let k = 0; k < 3; k++) {
+    let a = k * 0.52 + 0.25;
+    beam(
+      pole8,
+      [s * a, 2.23, -Z + 0.17],
+      [s * a, 2.35, -Z + 0.17],
+      0.015,
+      trim,
+    );
+    obj(
+      pole8,
+      soft,
+      0xffde99,
+      s * a,
+      2.19,
+      -Z + 0.17,
+      0.044,
+      0.058,
+      0.044,
+      true,
+    );
+    glow(pole8, s * a, 2.18, -Z + 0.17, 0.52, 0xffbd72);
+  }
+
+  cloth8(
+    fly8,
+    fabric8,
+    [x, 0, Z],
+    [s * 2.17, 0, Z],
+    [s * 1.82, 2.66, Z],
+    [x * 0.91, 1.99, Z],
+  );
+  cloth8(
+    fly8,
+    fabric8,
+    [0, 2.53, Z],
+    [s * 1.84, 2.53, Z],
+    [s * 1.84, 2.66, Z],
+    [0, 3.48, Z],
+  );
+  beam(pole8, [x, 0, -Z], [x, 0, Z], 0.075, sill);
+  for (let j = 0; j < 6; j++)
+    beam(
+      pole8,
+      [s * (2.16 + j * 0.052), 0, Z + 0.035],
+      [s * (1.82 + j * 0.052), 2.63 - j * 0.032, Z + 0.035],
+      0.051,
+      j % 2 ? fabric8 : roof8,
+    );
+  beam(
+    pole8,
+    [s * 2.26, 1.08, Z - 0.05],
+    [s * 2.35, 1.08, Z + 0.113],
+    0.083,
+    metal,
+  );
+  for (let z of [-Z, Z]) {
+    beam(pole8, [x * 0.91, 2, z], [x * 1.26, 0.1, z * 1.17], 0.012, trim);
+    beam(
+      pole8,
+      [x * 1.26, 0, z * 1.17],
+      [x * 1.26, 0.29, z * 1.17],
+      0.024,
+      sill,
+    );
+  }
+  beam(
+    awning8,
+    [s * 2.33, 0, Z + 1.16],
+    [s * 2.33, 2.24, Z + 1.16],
+    0.032,
+    metal,
+  );
+  beam(
+    awning8,
+    [s * 2.33, 2.24, Z + 1.16],
+    [s * 2.79, 0.1, Z + 1.61],
+    0.009,
+    trim,
+  );
+  for (let j = 0; j < 22; j++) {
+    let z = j * 0.28 - 2.98;
+    obj(
+      tent,
+      soft,
+      0x99bde0,
+      x * 0.936,
+      1.998,
+      z,
+      0.17,
+      0.048 + rand() * 0.05,
+      0.246,
+    );
+  }
+}
+platform8.scale.setScalar(0.8);
+plank(pole8, metal, 0, 1.51, -depth8, 0.042, 1.23, 0.052);
+for (let y of [0.93, 2.13])
+  plank(pole8, metal, 0, y, -depth8, 3.17, 0.056, 0.067);
+for (let j = -3; j <= 3; j++)
+  beam(
+    pole8,
+    [j * 0.39, 0, -depth8 - 0.06],
+    [j * 0.39, 0.94, -depth8 - 0.06],
+    0.016,
+    metal,
+  );
+for (let z of [-1.73, 1.73])
+  for (let s of [-1, 1]) {
+    beam(pole8, [0, 3.452, z], [3.24 * s, 1.984, z], 0.032, metal);
+    beam(pole8, [3.24 * s, 1.984, z], [3.55 * s, 0, z], 0.033, metal);
+  }
+
+cloth8(
+  awning8,
+  roof8,
+  [-2.36, 2.22, 4.15],
+  [2.36, 2.22, 4.15],
+  [2.02, 2.62, 2.91],
+  [-2.02, 2.62, 2.91],
+);
+beam(pole8, [0, 3.51, -3.07], [0, 3.51, 3.07], 0.058, snowcap);
+for (let j = 0; j <= 20; j++) {
+  let x = (j - 10) * 0.32,
+    y = 2.33 - 0.36 * C(x * 0.54);
+  if (j)
+    beam(
+      lights8,
+      [x - 0.32, 2.33 - 0.36 * C((x - 0.32) * 0.54), 3.05],
+      [x, y, 3.05],
+      0.009,
+      metal,
+    );
+  if (j % 2 == 0) {
+    obj(lights8, soft, 0xffedbc, x, y - 0.068, 3.05, 0.044, 0.074, 0.044, true);
+    glow(lights8, x, y - 0.09, 3.05, 0.86, 0xffac43, 0.86);
+  }
+}
+let shade8 = shadow(tent, 0, 0, 9.3, 8.1),
+  cozyLamp = light(4.55, 1.96, -5.75, 0xffa054, 8, 6);
+let pend8 = node(tent, 0, 2.14, -0.64);
+beam(pend8, [0, 0.24, 0], [0, 1.34, 0], 0.012, metal);
+obj(pend8, disc, 0xffdf99, 0, 0.067, 0, 0.15, 0.32, 0.15, true);
+obj(pend8, cone, 0x3e483d, 0, 0.312, 0, 0.239, 0.18, 0.239);
+glow(pend8, 0, 0, 0, 1.27, 0xffba63);
+let options6 = {
+  cloth: ["텐트 원단", "앰버", "세이지", "인디고", "아이보리"],
+  light: ["실내등", "촛불", "달빛", "살구빛", "끄기"],
+  sky: ["하늘", "청록", "라일락", "푸른 새벽"],
+};
+let editor = $("editor6"),
+  swatches = $("choices6");
+function applyHome() {
+  fabric8.color.set([0xff993e, 0x7ac3a2, 0x89a4ff, 0xfff2de][layout.cloth]);
+  roof8.color.copy(fabric8.color).multiplyScalar(0.66);
+  lights8.visible = layout.festoon;
+  awning8.visible = layout.awning;
+  rug8.visible = layout.rug;
+  cozyLamp.color.set([0xffb85e, 0x82bdff, 0xff9e86, 0x111111][layout.light]);
+  cozyLamp.intensity = layout.light == 3 ? 0 : 9;
+  pend8.visible = layout.light != 3;
+  sky.material.uniforms.palette.value = layout.sky;
+  try {
+    localStorage.setItem("auroraCanvas8", JSON.stringify(layout));
+  } catch {}
+  swatches.innerHTML = "";
+  for (let [k, opts] of Object.entries(options6)) {
+    let el = document.createElement("button");
+    el.innerHTML = "<span>" + opts[0] + "</span> " + opts[layout[k] + 1] + " ›";
+    el.onclick = () => {
+      layout[k] = (layout[k] + 1) % (opts.length - 1);
+      applyHome();
+    };
+    swatches.append(el);
+  }
+  for (let [k, n] of [
+    ["rug", "러그"],
+    ["awning", "차양"],
+    ["festoon", "전구"],
+  ]) {
+    let el = document.createElement("button");
+    el.textContent = n + (layout[k] ? " ✓" : " +");
+    el.onclick = () => {
+      layout[k] = !layout[k];
+      applyHome();
+    };
+    swatches.append(el);
+  }
+  if (globalThis.ready9) show11();
+}
+function local8(a, b) {
+  let q = tent.rotation.y,
+    X = a - tent.position.x,
+    Z = b - tent.position.z;
+  return [
+    (X * C(q) - Z * S(q)) / tent.scale.x,
+    (Z * C(q) + X * S(q)) / tent.scale.z,
+  ];
+}
+function in8(a, b) {
+  let [u, v] = local8(a, b);
+  return Math.abs(u) < 3.46 && Math.abs(v) < 2.98;
+}
+function outsideWall8(a, b) {
+  let [u, v] = local8(a, b);
+  if (Math.abs(u) > 3.86 || Math.abs(v) > 3.18) return true;
+  if (Math.abs(u) > 3.15 || v < -2.73 || (v > 2.71 && Math.abs(u) > 1.77))
+    return false;
+  return true;
+}
+function homeView() {
+  winterFX();
+  $("housing6").hidden = state >= 2;
+  if (editing) {
+    let a = editingYaw;
+    cam.fov = indoors ? 81 : 53;
+    cam.updateProjectionMatrix();
+    if (indoors) {
+      cam.position.copy(tent.localToWorld(new T.Vector3(0, 1.61, 2.8)));
+      cam.lookAt(
+        tent.localToWorld(new T.Vector3(3 * S(a), 0.68, 2.8 - 3 * C(a))),
+      );
+    } else {
+      cam.position.copy(
+        tent.localToWorld(new T.Vector3(8.8 * S(a), 2.72, 8.8 * C(a))),
+      );
+      cam.lookAt(tent.localToWorld(new T.Vector3(0, 1.55, 0.4)));
+    }
+    torch.intensity = 0;
+  }
+  sky.position.copy(cam.position);
+}
+applyHome();
+
+for (let g of [lodge, chair])
+  g.traverse((m) => {
+    if (
+      m.isMesh &&
+      !m.material.transparent &&
+      !m.material.isMeshBasicMaterial
+    ) {
+      m.castShadow = true;
+      m.receiveShadow = true;
+    }
+  });
+function homeToggle() {
+  if (nap9 || state == 2 || state == 3) return;
+  editing = !editing;
+  editor.hidden = !editing;
+  document.body.classList.toggle("building", editing);
+  if (editing) {
+    freeMouse11();
+    show11();
+    oldPose = [yaw, pitch];
+    oldFocus = focusMode;
+    focusMode = false;
+    indoors = false;
+    editingYaw = 0;
+    $("inside6").textContent = "실내 보기";
+    keys = {};
+    held = false;
+    document.body.classList.remove("hide");
+  } else {
+    [yaw, pitch] = oldPose;
+    focusMode = oldFocus;
+    keys = {};
+    cam.fov = 65;
+    cam.updateProjectionMatrix();
+  }
+}
+$("housing6").onclick = $("done6").onclick = homeToggle;
+$("inside6").onclick = () => {
+  indoors = !indoors;
+  editingYaw = 0;
+  $("inside6").textContent = indoors ? "외관 보기" : "실내 보기";
+};
+$("left6").onclick = () => (editingYaw -= 0.45);
+$("right6").onclick = () => (editingYaw += 0.45);
+$("reset6").onclick = () => {
+  layout = {
+    cloth: 0,
+    light: 0,
+    rug: true,
+    festoon: true,
+    sky: 0,
+    awning: true,
+  };
+  applyHome();
+};
+let falloff = radial([
+  [0, "#ffffffce"],
+  [0.3, "#ffffff72"],
+  [1, "#ffffff00"],
+]);
+let wisps = [];
+for (let i = 0; i < 38; i++) {
+  let a = i * 2.4,
+    r = 13 + rand() * 10,
+    m = new T.Sprite(
+      new T.SpriteMaterial({
+        map: falloff,
+        color: 0x89ade1,
+        opacity: 0.21,
+        depthWrite: false,
+        transparent: true,
+      }),
+    );
+  m.position.set(r * S(a), 1.04 + rand() * 1.1, r * C(a));
+  m.scale.set(10 + rand() * 7, 1.9 + rand() * 2, 1);
+  scene.add(m);
+  wisps.push([m, m.position.x]);
+}
+snow.material.map = radial([
+  [0, "#ffffff"],
+  [0.5, "#ffffffee"],
+  [1, "#ffffff00"],
+]);
+snow.material.depthWrite = false;
+snow.material.size = 0.038;
+let dust = new T.BufferGeometry(),
+  dustPos = [];
+for (let i = 0; i < 2700; i++) {
+  let a = rand() * tau,
+    r = rand() * 7.2,
+    x = r * S(a),
+    z = r * C(a);
+  if (Math.hypot(x - 5.7, z - 3.2) > 2.6) dustPos.push(x, 0.005, z);
+}
+dust.setAttribute("position", new T.Float32BufferAttribute(dustPos, 3));
+let sparkle = new T.Points(
+  dust,
+  new T.PointsMaterial({
+    map: halo,
+    size: 0.036,
+    transparent: true,
+    opacity: 0.42,
+    color: 0xd7f7ff,
+    blending: T.AdditiveBlending,
+    depthWrite: false,
+  }),
+);
+scene.add(sparkle);
+let mats6 = [0xa04432, 0x37584b, 0xd7b673, 0x234252, 0xa98350].map((c) =>
+  glaze(c),
+);
+function winterFX() {
+  sparkle.material.opacity = 0.37 + 0.14 * S(now * 1.8);
+  wisps.forEach(([m, x], i) => {
+    m.position.x = x + 1.25 * S(0.11 * now + i);
+    m.material.opacity = (storm() ? 0.37 : 0.16) + 0.04 * S(now * 0.41 + i);
+  });
+}
+const materials7 = [
+  "자작나무",
+  "화강암",
+  "갈대",
+  "솔방울",
+  "점토",
+  "구리",
+  "수정",
+  "겨울꽃",
+  "산딸기",
+  "유목",
+  "허브",
+  "부들솜",
+];
+const hues7 = [
+  "#f8d5a0",
+  "#b2c9ea",
+  "#ebc364",
+  "#de8554",
+  "#f89b7d",
+  "#ffb07e",
+  "#70e6fb",
+  "#ceacfc",
+  "#ff677b",
+  "#c6ab8e",
+  "#89dba7",
+  "#fff6e4",
+];
+const zone7 = [
+  "북쪽 수정 골짜기",
+  "동쪽 얼음 물가",
+  "남쪽 들꽃 언덕",
+  "서쪽 자작나무 숲",
+];
+const groups7 = ["공방", "부엌", "휴식", "조명", "정원", "수집"];
+const stock7 = [
+  ["목공대", "00", "목재와 유목을 캘 때 1개 추가"],
+  ["장작 보관대", "00023", "생존 시작 시 장작 3개 추가"],
+  ["돌난로", "111445", "모닥불 장작 소모 20% 감소"],
+  ["구리 연마대", "115500", "화강암·구리·수정 채집량 +1"],
+  ["낚싯대 거치대", "9925", "낚싯줄 장력 증가 18% 감소"],
+  ["여행 수납장", "000559", "매일 밤 시작할 때 감자 2개 추가"],
+  ["향신료 선반", "00aa8", "차를 마시면 온기 15초 추가"],
+  ["주철 오븐", "1115554", "버너 요리 시간 25% 단축"],
+  ["물 끓이는 화로", "1445", "주전자 물 가열 속도 40% 상승"],
+  ["산딸기 저장대", "998884", "시작 포만감 +20"],
+  ["식기 찬장", "004499", "식사 후 포만감 소모 15% 감소"],
+  ["찻상", "223aa0", "시작 찻잎 2개 추가"],
+  ["안락의자", "00bb2", "불멍 중 체온 회복량 증가"],
+  ["패치워크 소파", "00bb772", "침낭 휴식 시 체온 추가 회복"],
+  ["부들솜 침대", "000bbb2", "기본 추위 피해 15% 감소"],
+  ["흔들의자", "999b2", "새벽까지 몸을 감싸는 아늑함"],
+  ["독서 책장", "000233", "숲의 기록이 쌓인 원목 책장"],
+  ["원형 스툴", "9b", "부드러운 부들솜 방석"],
+  ["황동 스탠드", "5556", "은은한 금빛 조명"],
+  ["별빛 랜턴", "569", "밤하늘을 닮은 유리등"],
+  ["달빛 조각", "66611", "수정이 빛나는 초승달"],
+  ["겨울 촛대", "3354", "작은 불꽃 세 개"],
+  ["꽃잎 갓등", "22775", "보랏빛 패브릭 조명"],
+  ["수정 기둥", "11666", "오로라빛 광석 장식"],
+  ["허브 화분", "44aa", "허브와 겨울꽃 채집량 +1"],
+  ["온실 진열대", "009aa66", "산딸기와 갈대 채집량 +1"],
+  ["소나무 분재", "44330", "작은 정원수"],
+  ["라벤더 화병", "4777", "들꽃을 모은 도자기 화병"],
+  ["솔방울 트리", "033337", "작은 축제의 나무"],
+  ["새집", "00238", "산딸기로 꾸민 새집"],
+  ["턴테이블", "99556", "원목 오디오와 회전하는 레코드"],
+  ["산호 수조", "669955", "푸른 물속의 작은 물고기"],
+  ["벽난로 시계", "000551", "황동 진자가 움직이는 시계"],
+  ["산악 망원경", "55699", "눈 덮인 산의 관측 도구"],
+  ["눈사람 인형", "bb335", "니트 목도리와 나무 단추"],
+  ["북극성 트로피", "666555777", "겨울 공방을 기념하는 별"],
+];
+const codes7 = "0123456789ab",
+  key7 = "aurora-workshop-8.0";
+let ledger = {
+  tier: 0,
+  stock: Array(12).fill(0),
+  pieces: [
+    { id: 14, slot: 10, rot: 0, hue: 1 },
+    { id: 19, slot: 13, rot: 0, hue: 3 },
+    { id: 11, slot: 21, rot: 0, hue: 0 },
+    { id: 15, slot: 18, rot: 1, hue: 1 },
+    { id: 27, slot: 12, rot: 0, hue: 0 },
+  ],
+  total: 0,
+  found: 0,
+  awards: 0,
+  palette: 0,
+  clock: {},
+  pins: [-1, -1],
+};
+function read7(v) {
+  if (
+    !v ||
+    !Array.isArray(v.stock) ||
+    v.stock.length !== 12 ||
+    v.stock.some((n) => !Number.isInteger(n) || n < 0 || n > 99999) ||
+    !Array.isArray(v.pieces) ||
+    v.pieces.length > 128 ||
+    !v.clock ||
+    typeof v.clock != "object" ||
+    Array.isArray(v.clock) ||
+    Object.values(v.clock).some(
+      (t) => !Number.isFinite(t) || t > Date.now() + 120000,
+    )
+  )
+    throw Error();
+  let used = new Set();
+  for (let p of v.pieces) {
+    if (
+      ![p.id, p.slot, p.rot, p.hue].every(Number.isInteger) ||
+      p.id < 0 ||
+      p.id >= 36 ||
+      p.rot < 0 ||
+      p.rot > 3 ||
+      p.hue < 0 ||
+      p.hue > 4 ||
+      p.slot < -1 ||
+      p.slot >= 48 ||
+      (p.slot >= 0 && used.has(p.slot))
+    )
+      throw Error();
+    if (p.slot >= 0) used.add(p.slot);
+  }
+  return {
+    tier: Math.max(
+      [0, 1, 2].includes(v.tier) ? v.tier : 2,
+      ...v.pieces.map((p) =>
+        p.slot < 0 ? 0 : valid11(p.slot, 0) ? 0 : valid11(p.slot, 1) ? 1 : 2,
+      ),
+    ),
+    stock: v.stock,
+    pieces: v.pieces,
+    total: v.total >>> 0,
+    found: v.found & 4095,
+    awards: v.awards & 15,
+    palette: (v.palette >>> 0) % 3,
+    clock: v.clock || {},
+    pins: [0, 1].map((i) =>
+      Number.isInteger(v.pins?.[i]) &&
+      v.pins[i] >= 0 &&
+      v.pins[i] < v.pieces.length
+        ? v.pins[i]
+        : -1,
+    ),
+  };
+}
+let persist7 = true;
+try {
+  let v = localStorage.getItem(key7);
+  if (v) ledger = read7(JSON.parse(v));
+} catch {
+  persist7 = false;
+}
+function keep7() {
+  try {
+    localStorage.setItem(key7, JSON.stringify(ledger));
+    persist7 = true;
+  } catch {
+    persist7 = false;
+  }
+}
+function placed(id) {
+  return ledger.pieces.some((p) => p.id === id && p.slot >= 0);
+}
+function kinds7() {
+  return new Set(ledger.pieces.filter((p) => p.slot >= 0).map((p) => p.id))
+    .size;
+}
+function cost7(id) {
+  let n = Array(12).fill(0);
+  for (let c of stock7[id][1]) n[codes7.indexOf(c)]++;
+  return n;
+}
+function afford7(id) {
+  return cost7(id).every((n, i) => n <= ledger.stock[i]);
+}
+let work7 = false,
+  walk7 = false,
+  tracked7 = 0,
+  spot7 = null,
+  cat7 = 0,
+  pick7 = 0,
+  owned7 = -1,
+  rotation7 = 0,
+  tint7 = 0,
+  notice7 = "",
+  hover7 = -1,
+  angle7 = 0.52,
+  zoom7 = 1,
+  roomX = 0,
+  roomZ = 3.67,
+  roomYaw = 0,
+  roomPitch = -0.12,
+  ghost7,
+  dirty7 = true;
+const goals7 = [
+  ["첫 불씨", [0, 1, 2], "시작 체온 +10"],
+  ["겨울 식탁", [6, 7, 11], "시작 버섯 +2"],
+  ["창가의 휴식", [12, 16, 18], "눈보라 냉기 30% 완화"],
+  ["식물 연구실", [24, 25, 27], "모든 채집지 재생 15초 단축"],
+];
+const achieved7 = (i) => !!(ledger.awards & (1 << i));
+function earn7() {
+  goals7.forEach(([label, ids], i) => {
+    if (!achieved7(i) && ids.every(placed)) {
+      ledger.awards |= 1 << i;
+      notice7 = "세트 완성 · " + label + "　" + goals7[i][2];
+      tone(990);
+    }
+  });
+}
+
+const models7 = new Map(),
+  base7 = new T.BoxGeometry(),
+  ball7 = new T.SphereGeometry(1, 12, 9),
+  tube7 = new T.CylinderGeometry(1, 1, 1, 16),
+  tip7 = new T.ConeGeometry(1, 1, 10);
+function surface7(c) {
+  if (typeof c === "object") return c;
+  if (!models7.has(c))
+    models7.set(
+      c,
+      new T.MeshStandardMaterial({
+        color: c,
+        roughness: 0.62,
+        emissive: c,
+        emissiveIntensity: 0.105,
+      }),
+    );
+  return models7.get(c);
+}
+function part7(g, geo, c, x, y, z, w, h, l, a = 0, b = 0, d = 0) {
+  let m = mesh(g, geo, surface7(c), x, y, z);
+  m.scale.set(w, h, l);
+  m.rotation.set(a, b, d);
+  return m;
+}
+function kit7(g) {
+  return [
+    (c, x, y, z, w, h, l, a, b, d) =>
+      part7(g, base7, c, x, y, z, w, h, l, a, b, d),
+    (c, x, y, z, w, h, l, a, b, d) =>
+      part7(g, ball7, c, x, y, z, w, h, l, a, b, d),
+    (c, x, y, z, w, h, a, b, d) =>
+      part7(g, tube7, c, x, y, z, w, h, w, a, b, d),
+    (c, x, y, z, w, h, a, b, d) => part7(g, tip7, c, x, y, z, w, h, w, a, b, d),
+  ];
+}
+const gold7 = 0xdb9d52,
+  black7 = 0x202e37,
+  cream7 = 0xffe3ab,
+  bark7 = 0x613420,
+  leaf7 = 0x397a5a,
+  red7 = 0xc34028,
+  ice7 = 0x5edbe3,
+  lit7 = new T.MeshBasicMaterial({ color: 0xffda83 }),
+  aqua7 = new T.MeshBasicMaterial({ color: 0x84f6ff });
+let plants7 = [],
+  pr7 = 82;
+function random7() {
+  pr7 = (pr7 * 16807) % 2147483647;
+  return pr7 / 2147483647;
+}
+let zoneIDs = [
+    [1, 5, 6],
+    [2, 4, 9, 11],
+    [7, 8, 10],
+    [0, 3],
+  ],
+  styles7 = [0xc86242, 0x407a67, 0x48678d, 0xe3aa4f, 0xb17a9e];
+const twig8 = new T.SphereGeometry(1, 7, 5),
+  trunks8 = [],
+  wild8 = group(0, 0),
+  pine8 = [],
+  grove8 = [],
+  mature8 = [],
+  motion8 = [],
+  stones8 = [];
+const bark8 = texture((q, n) => {
+  q.fillStyle = "#e4d9c9";
+  q.fillRect(0, 0, n, n);
+  for (let j = 0; j < 5000; j++)
+    dab(q, rand() * n, rand() * n, rand() * 16, rand() * 1.5, "#49332012");
+  for (let j = 0; j < 74; j++)
+    dab(
+      q,
+      rand() * n,
+      rand() * n,
+      rand() * 48,
+      rand() ** 2 * 6 + 0.45,
+      "#271f1bb8",
+      rand() * 0.22 - 0.11,
+    );
+});
+let birch8 = new T.MeshStandardMaterial({
+    map: bark8,
+    roughness: 0.92,
+    bumpMap: bark8,
+    bumpScale: 0.009,
+  }),
+  branch8 = surface7(0x563326);
+function wildNode8(id, x, z, label, verb, beats = 1) {
+  let p = {
+    id,
+    x,
+    z,
+    label,
+    verb,
+    beats,
+    index: plants7.length,
+    g: group(x, z),
+    hits: 0,
+  };
+  if (id < 12) {
+    plants7.push(p);
+    p.g.visible = !(ledger.clock[p.index] > Date.now());
+  } else {
+    p.index = "m" + mature8.length;
+    p.g.visible = !(ledger.clock[p.index] > Date.now());
+    mature8.push(p);
+  }
+  return p;
+}
+function trunk8(a, b, h, r, mat) {
+  let start = new T.Vector3(...a),
+    end = new T.Vector3(...b),
+    o = mesh(wild8, spar, mat);
+  o.position.copy(start.lerp(end, 0.5));
+  o.scale.set(r, h || Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), r);
+  o.quaternion.setFromUnitVectors(
+    new T.Vector3(0, 1, 0),
+    new T.Vector3(...b).sub(new T.Vector3(...a)).normalize(),
+  );
+  return o;
+}
+function stone8(x, z, r, h, mat) {
+  let o = part7(
+    wild8,
+    rock,
+    mat,
+    x,
+    h * 0.17,
+    z,
+    r,
+    h,
+    r * 0.82,
+    0.17,
+    r * 4,
+    0.1,
+  );
+  part7(
+    wild8,
+    twig8,
+    0xbad8f4,
+    x,
+    h * 0.89,
+    z,
+    r * 0.86,
+    h * 0.24,
+    r * 0.74,
+    0,
+    r * 4,
+    0.08,
+  );
+  return o;
+}
+function leaf8(x, z, n, c) {
+  for (let j = 0; j < n; j++) {
+    let a = j * 2.4;
+    part7(
+      wild8,
+      twig8,
+      c,
+      x + 0.1 * C(a),
+      0.096,
+      z + 0.1 * S(a),
+      0.04,
+      0.174,
+      0.036,
+      0.81 * S(a),
+      0,
+      -0.81 * C(a),
+    );
+  }
+}
+function fungi8(x, z) {
+  let p = wildNode8(12, x, z, "나무 밑 버섯", "밑동을 비틀어 따기"),
+    [B, O, D, K] = kit7(p.g);
+  for (let j = 0; j < 6; j++) {
+    let a = j * 2.4,
+      h = 0.068 + random7() * 0.09,
+      u = 0.17 * C(a),
+      v = 0.143 * S(a);
+    D(0xf9dfb9, u, 0.78 * h, v, 0.34 * h, h * 1.56);
+    O(0xb4511d, u, 1.62 * h, v, 0.85 * h, 0.56 * h, 0.83 * h);
+    O(0xef9d47, u, 1.81 * h, v, 0.64 * h, 0.385 * h, 0.6 * h);
+  }
+  leaf8(x + 0.24, z, 4, 0x47573e);
+}
+function birchTree8(x, z, h, cut = true) {
+  let radius = 0.122 + h * 0.009;
+  let p = cut ? wildNode8(0, x, z, "자작나무", "톱으로 자르기", 3) : null;
+  let root = p ? p.g : wild8,
+    dx = p ? 0 : x,
+    dz = p ? 0 : z;
+  trunks8.push({ x, z, r: radius + 0.19 });
+  part7(wild8, spar, birch8, x, 0.196, z, radius * 1.13, 0.456, radius * 1.13);
+  part7(
+    wild8,
+    spar,
+    0xbc8854,
+    x,
+    0.426,
+    z,
+    radius * 0.994,
+    0.014,
+    radius * 0.994,
+  );
+  let crown = node(root, dx, 0.433, dz);
+  let trunk = part7(
+    crown,
+    spar,
+    birch8,
+    0,
+    h * 0.49,
+    0,
+    radius,
+    h,
+    radius,
+    0,
+    0,
+    0.027,
+  );
+  for (let j = 0; j < 10; j++) {
+    let a = j * 2.398 + z,
+      y = h * (0.34 + j * 0.059),
+      l = h * (0.27 - 0.011 * j),
+      u = l * C(a),
+      v = l * S(a);
+    beam(crown, [0, y, 0], [u, y + l * 0.48, v], 0.046, birch8);
+    beam(
+      crown,
+      [u * 0.47, y + l * 0.232, v * 0.47],
+      [u * 0.56, y + l * 1.04, v * 0.8],
+      0.022,
+      branch8,
+    );
+    beam(
+      crown,
+      [u, y + l * 0.48, v],
+      [u * 1.24, y + l * 0.88, v * 1.25],
+      0.018,
+      branch8,
+    );
+    for (let k = 0; k < 3; k++)
+      beam(
+        crown,
+        [u, y + l * 0.48, v],
+        [u + 0.36 * C(a + k), y + l * (0.68 + 0.16 * k), v + 0.4 * S(a + k)],
+        0.009,
+        branch8,
+      );
+    if (j % 2 == 1)
+      part7(
+        crown,
+        twig8,
+        0xafd2ec,
+        0.54 * u,
+        y + 0.27 * l,
+        0.54 * v,
+        l * 0.44,
+        0.049,
+        0.125,
+        0,
+        -a,
+        0.425,
+      );
+  }
+  if (p) {
+    p.crown = crown;
+    p.cut = true;
+    grove8.push(p);
+  }
+  for (let j = 0; j < 6; j++) {
+    let q = j * 1.047;
+    part7(
+      wild8,
+      twig8,
+      0xaccee9,
+      x + 0.26 * S(q),
+      0.028,
+      z + 0.26 * C(q),
+      0.24,
+      0.103,
+      0.22,
+    );
+  }
+}
+function spruce8(x, z, h, cones) {
+  trunks8.push({ x, z, r: 0.38 });
+  part7(wild8, spar, 0x472c1a, x, h * 0.4, z, 0.14, h * 0.8, 0.14);
+  for (let j = 0; j < 8; j++) {
+    let y = 0.76 + (j * (h - 0.75)) / 8,
+      r = h * 0.232 * (1 - j * 0.102);
+    for (let i = 0; i < 9; i++) {
+      let a = (i * tau) / 9 + j * 1.49,
+        l = r * (0.77 + 0.35 * random7());
+      part7(
+        wild8,
+        tip7,
+        j % 2 ? 0x173934 : 0x153039,
+        x + 0.46 * l * C(a),
+        y + 0.1,
+        z + 0.46 * l * S(a),
+        0.24 * l,
+        l * 1.07,
+        0.24 * l,
+        0,
+        -a,
+        1.09,
+      );
+      part7(
+        wild8,
+        twig8,
+        0xbad6ed,
+        x + 0.48 * l * C(a),
+        y + 0.23,
+        z + 0.48 * l * S(a),
+        0.536 * l,
+        0.074 * l + 0.032,
+        0.251 * l,
+        0,
+        -a,
+        -0.38,
+      );
+    }
+  }
+  part7(wild8, tip7, 0x20413e, x, h - 0.18, z, 0.39, 1.66, 0.39);
+  if (cones) {
+    let px = x + 0.68,
+      p = wildNode8(3, px, z, "솔방울 달린 가지", "가지 흔들기", 2);
+    trunk8([x, 1.36, z], [px + 0.24, 1.04, z], 0, 0.037, branch8);
+    for (let j = 0; j < 6; j++) {
+      let u = 0.109 * j - 0.38;
+      part7(
+        p.g,
+        twig8,
+        0x974d21,
+        u,
+        1.256 - (u + 0.68) * 0.32,
+        0.027 * S(j),
+        0.059,
+        0.121,
+        0.061,
+      );
+    }
+  }
+}
+let birches = [
+  [-5.3, 3.25, 5.7],
+  [-7.9, 1.34, 7],
+  [-8.3, 5.23, 5.6],
+  [-11.1, 3.8, 6.7],
+  [-13.5, 1, 6.5],
+  [-10, -2.9, 5.8],
+  [-7.87, -5, 6.7],
+  [-11, -6.7, 7.3],
+  [-5.7, 8.1, 6.8],
+  [-11.3, 8, 6.5],
+  [-13.5, -4.78, 6.2],
+];
+birches.forEach(([x, z, h], i) => {
+  birchTree8(x, z, h);
+  if (i % 2 == 0) fungi8(x + 0.56, z - 0.18);
+});
+let firs8 = [
+  [-8, -1.3, 5.9],
+  [-6.41, 5.7, 5.3],
+  [-10, 1.65, 7.3],
+  [-13, 5.64, 6.4],
+  [-6, -6.7, 6.8],
+  [-9, -8.6, 5.8],
+  [-4.8, 10.7, 6.2],
+  [8.1, 9.8, 6],
+  [9.2, -2.8, 5.7],
+  [11.1, -7.8, 6.3],
+  [-3.2, -9, 5.4],
+  [1.5, -11.4, 5.6],
+  [9.2, 5.37, 5.7],
+  [5.17, 12.8, 6.8],
+  [-9.6, 10.51, 6.4],
+];
+firs8.forEach(([x, z, h], i) => {
+  spruce8(x, z, h, i % 2 == 0);
+  if (i % 3 == 1) fungi8(x, z + 0.55);
+});
+for (let j = 0; j < 24; j++) {
+  let a = j * 2.398;
+  birchTree8(16.95 * C(a), 16.95 * S(a), 5 + random7() * 6, false);
+}
+for (let j = 0; j < 21; j++) {
+  let a = ((j % 7) - 3) * 0.245 + 0.047 * C(j * 2),
+    d = 11.62 + Math.floor(j / 7) * 1.89 + 0.32 * S(j),
+    x = d * S(a) - 1.1,
+    z = -d * C(a) - (j == 5 || j == 6 ? 2.4 : 0),
+    id = [1, 5, 6, 1, 6, 5, 1][(j + Math.floor(j / 7)) % 7];
+  let p = wildNode8(
+    id,
+    x,
+    z + 0.411,
+    ["화강암 암반", "구리 광맥", "석영 결정"][[1, 5, 6].indexOf(id)],
+    id == 6 ? "결정 분리" : "광맥 두드리기",
+    id == 1 ? 2 : 3,
+  );
+  let h = 0.62 + random7() * 0.91;
+  stone8(x, z, 0.89, h, 0x526174);
+  stones8.push([x, z, 0.75]);
+  for (let k = 0; k < 6; k++) {
+    let u = 0.19 * C(k * 2.4),
+      v = 0.21 * S(k * 2.4),
+      b = 0.24 + 0.27 * random7();
+    if (id == 6) {
+      part7(p.g, spar, 0x609fa6, u, 0.56 * h + b * 0.5, v, 0.067, b, 0.067);
+      part7(p.g, tip7, 0xa8e2f4, u, 0.56 * h + b, v, 0.068, 0.131, 0.068);
+    } else
+      part7(
+        p.g,
+        rock,
+        id == 1 ? 0x78889b : 0xbd7143,
+        u,
+        0.42 * h + v,
+        v + 0.217,
+        0.176,
+        0.122,
+        0.158,
+      );
+  }
+}
+for (let j = 0; j < 13; j++) {
+  let a = -1.21 + j * 0.204,
+    r = 2.65 + 0.096 * S(j * 4),
+    x = lakeX + C(a) * r,
+    z = lakeZ + S(a) * r,
+    id = j % 3 == 1 ? 11 : 2;
+  let p = wildNode8(
+    id,
+    x,
+    z,
+    id == 2 ? "마른 갈대" : "부들 이삭",
+    id == 2 ? "줄기 베기" : "솜 훑어 담기",
+    id == 2 ? 2 : 1,
+  );
+  for (let k = 0; k < 18; k++) {
+    let dx = 0.3 * C(k * 2.4),
+      dz = 0.27 * S(k * 2.4),
+      h = 0.39 + random7() * 0.56;
+    part7(wild8, spar, 0x886535, x + dx, 0.15, z + dz, 0.011, 0.3, 0.011);
+    part7(p.g, spar, 0xc0a268, dx, h / 2 + 0.29, dz, 0.009, h, 0.009);
+    part7(
+      p.g,
+      twig8,
+      id == 2 ? 0xdcb976 : 0xe4ceb0,
+      dx,
+      h + 0.31,
+      dz,
+      id == 2 ? 0.024 : 0.046,
+      0.12,
+      0.024,
+    );
+  }
+}
+for (let j = 0; j < 8; j++) {
+  let x = 10.47 + 0.95 * S(j * 1.82),
+    z = j * 1.68 - 5;
+  let p = wildNode8(4, x, z, "개울가 점토층", "젖은 흙 파내기", 2);
+  part7(wild8, twig8, 0x413933, x, 0.015, z, 1, 0.116, 1.06);
+  part7(p.g, twig8, 0x945035, 0, 0.052, 0, 0.79, 0.122, 0.65);
+  for (let k = 0; k < 3; k++)
+    stone8(x + 0.55 * C(k * 2), z + 0.67 * S(k * 2), 0.25, 0.23, 0x606875);
+}
+for (let j = 0; j < 25; j++) {
+  let z = -7 + j * 0.632,
+    x = 12.35 + 0.82 * S(z * 0.98);
+  part7(wild8, twig8, 0x26495e, x, 0.03, z, 1.33, 0.052, 0.89);
+  for (let s of [-1, 1])
+    stone8(x + 1.29 * s, z, 0.39, 0.24 + random7() * 0.21, 0x506172);
+  if (j % 4 == 1) {
+    let p = wildNode8(9, x - 0.87, z, "개울에 걸린 유목", "끌어내기", 2);
+    part7(
+      p.g,
+      spar,
+      0x967351,
+      0,
+      0.163,
+      0,
+      0.113,
+      1.57,
+      0.113,
+      1.46,
+      0.33,
+      0.07,
+    );
+    part7(
+      p.g,
+      spar,
+      0x6d4927,
+      0.25,
+      0.183,
+      0.1,
+      0.047,
+      0.712,
+      0.047,
+      0.1,
+      0.1,
+      1.27,
+    );
+  }
+}
+for (let j = 0; j < 24; j++) {
+  let a = ((j % 8) - 3.4) * 0.218 + 0.077 * C(j * 11),
+    d = 8 + Math.floor(j / 8) * 2.69 + 0.49 * S(j * 7.3);
+  let x = d * S(a),
+    z = d * C(a),
+    id = [7, 10, 8][j % 3];
+  let p = wildNode8(
+    id,
+    x,
+    z,
+    id == 7 ? "겨울꽃 군락" : id == 10 ? "야생 허브" : "산딸기 덤불",
+    id == 8 ? "열매 따기" : id == 10 ? "잎 뜯기" : "꽃 꺾기",
+  );
+  part7(wild8, twig8, 0x43513b, x, 0.04, z, 0.62, 0.11, 0.5);
+  for (let k = 0; k < 9; k++) {
+    let a = k * 2.39,
+      dx = 0.36 * C(a),
+      dz = 0.27 * S(a),
+      h = 0.22 + 0.29 * random7();
+    leaf8(x + dx, z + dz, 3, 0x38523a);
+    if (id == 8) {
+      part7(wild8, twig8, 0x2c4c3c, x + dx, 0.28, z + dz, 0.231, h, 0.214);
+      for (let s = -1; s <= 1; s++)
+        part7(
+          p.g,
+          twig8,
+          0xbb2531,
+          dx + s * 0.055,
+          h + 0.25,
+          dz,
+          0.041,
+          0.042,
+          0.041,
+        );
+    } else if (id == 10)
+      for (let s of [-1, 1])
+        part7(
+          p.g,
+          twig8,
+          0x77a55e,
+          dx,
+          0.246,
+          dz + 0.054 * s,
+          0.064,
+          0.166,
+          0.043,
+          0.59 * s,
+        );
+    else {
+      part7(p.g, spar, 0x397455, dx, h * 0.5, dz, 0.01, h, 0.01);
+      for (let n = 0; n < 5; n++)
+        part7(
+          p.g,
+          twig8,
+          0xb58ad2,
+          dx + 0.036 * S(n * 1.26),
+          h,
+          dz + 0.036 * C(n * 1.26),
+          0.041,
+          0.047,
+          0.043,
+        );
+    }
+  }
+}
+function batchWild8(root) {
+  let sets = new Map();
+  root.updateMatrixWorld(true);
+  for (let o of root.children)
+    if (o.isMesh) {
+      let key = o.geometry.uuid + o.material.uuid;
+      if (!sets.has(key)) sets.set(key, []);
+      sets.get(key).push(o);
+    }
+  for (let set of sets.values()) {
+    let m = new T.InstancedMesh(set[0].geometry, set[0].material, set.length);
+    set.forEach((o, i) => m.setMatrixAt(i, o.matrixWorld));
+    scene.add(m);
+  }
+  scene.remove(root);
+}
+batchWild8(wild8);
+const allWild8 = plants7.concat(mature8);
+let guided8 = false,
+  stroke8 = null,
+  hold8 = false;
+function target7() {
+  spot7 = null;
+  if (seat || stage || aim || stroke8 || focusMode) return;
+  let best = 100;
+  for (let p of allWild8) {
+    if (!p.g.visible || p.falling) continue;
+    let dx = p.x - x,
+      dz = p.z - z,
+      d = Math.hypot(dx, dz),
+      cos = (-dx * S(yaw) - dz * C(yaw)) / Math.max(0.01, d);
+    if (d > 2.06 || (cos < 0.32 && d > 0.57)) continue;
+    let value =
+      d + 0.87 * (1 - cos) - (guided8 && p.id === tracked7 ? 0.58 : 0);
+    if (value < best) {
+      best = value;
+      spot7 = p;
+    }
+  }
+}
+function collect7() {
+  let p = spot7;
+  if (!p || !p.g.visible || stroke8) return;
+  stroke8 = {
+    p,
+    at: now,
+    span: p.id == 0 ? 0.81 : p.id == 1 || p.id == 5 || p.id == 6 ? 0.62 : 0.53,
+  };
+  yaw = Math.atan2(x - p.x, z - p.z);
+  pitch = -Math.atan2(
+    p.id == 0 ? 0.73 : p.id == 3 ? 0.52 : 1.13,
+    Math.max(0.8, Math.hypot(x - p.x, z - p.z)),
+  );
+  if (p.id == 0) noise8(0.48, 1480, 0.105);
+}
+function receive8(p) {
+  let id = p.id,
+    n =
+      (id == 0 ? 4 : 2) +
+      Number(random7() < 0.36) +
+      Number(
+        (placed(0) && [0, 9].includes(id)) ||
+          (placed(3) && [1, 5, 6].includes(id)) ||
+          (placed(24) && [7, 10].includes(id)) ||
+          (placed(25) && [2, 8].includes(id)),
+      );
+  if (id === 12) pantry[1] += n;
+  else {
+    ledger.stock[id] = Math.min(99999, ledger.stock[id] + n);
+    ledger.total += n;
+    ledger.found |= 1 << id;
+  }
+  ledger.clock[p.index] =
+    Date.now() + ((p.id == 0 ? 90 : 45) - (achieved7(3) ? 15 : 0)) * 1000;
+  if (p.cut) {
+    p.falling = now;
+    W = Math.min(8, W + 1);
+  } else p.g.visible = false;
+  p.hits = 0;
+  spot7 = null;
+  keep7();
+  say(
+    (id == 12 ? "버섯" : materials7[id]) +
+      " +" +
+      n +
+      (p.cut ? " · 장작 +1" : "") +
+      "　 G 제작·지도",
+  );
+  if (guided8 && tracked7 == id) guided8 = false;
+}
+function compass7() {
+  let visible = state == 1 && !editing && !seat && !stage && !focusMode;
+  $("trail7").hidden = !visible || !guided8;
+  let closest = null,
+    best = 100;
+  for (let p of allWild8) {
+    if (p.falling) {
+      let a = Math.min(1, (now - p.falling) / 1.4);
+      p.crown.rotation.z = -1.43 * a * a;
+      if (a >= 1) {
+        p.falling = 0;
+        p.g.visible = false;
+        p.crown.rotation.z = 0;
+      }
+    }
+    if (!p.g.visible && !(ledger.clock[p.index] > Date.now()))
+      p.g.visible = true;
+    if (p.id != 0 && p.id != 12) sync7(p);
+    if (!p.g.visible || p.falling) continue;
+    let d = Math.hypot(x - p.x, z - p.z);
+    if (p.id == tracked7 && d < best) {
+      best = d;
+      closest = p;
+    }
+  }
+  if (visible && guided8) {
+    let q = tracked7 < 0 ? { x: 0, z: 0 } : closest;
+    if (q) {
+      let a = Math.atan2(q.x - x, z - q.z) + yaw;
+      $("dir7").style.transform = "rotate(" + a + "rad)";
+      $("dist7").textContent =
+        (tracked7 < 0
+          ? "야영지"
+          : tracked7 == 12
+            ? "버섯"
+            : materials7[tracked7]) +
+        "  " +
+        Math.hypot(q.x - x, q.z - z).toFixed(1) +
+        " m";
+    } else $("dist7").textContent = "다시 자라는 중";
+  }
+  let p = stroke8?.p || spot7;
+  if (p && visible) {
+    $("actions").hidden = false;
+    $("act").hidden = false;
+    $("act").textContent =
+      "E　" + p.verb + (p.beats > 1 ? "　" + p.hits + "/" + p.beats : "");
+    $("msg").textContent =
+      p.label + (p.beats > 1 ? " · E를 누르고 있거나 한 번씩 누르세요" : "");
+  }
+}
+
+const furniture7 = (id, hue = 0) => {
+  let g = new T.Group(),
+    [B, O, D, K] = kit7(g),
+    c = styles7[hue],
+    w = pine,
+    b = bark7,
+    k = black7,
+    m = gold7,
+    e = cream7;
+  let block = (y, h = 0.075, width = 0.88, d = 0.67, mat = w) =>
+    B(mat, 0, y, 0, width, h, d);
+  let panel = (Y, H, width = 0.84, depth = 0.56) => {
+    block(Y, H, width, depth, b);
+    for (let s of [-1, 1]) {
+      B(
+        w,
+        s * width * 0.244,
+        Y,
+        depth * 0.505,
+        width * 0.469,
+        H * 0.915,
+        0.035,
+      );
+      O(m, s * 0.06, Y, depth * 0.56, 0.026, 0.026, 0.03);
+    }
+  };
+  let legs = (h, r = 0.33, d = 0.24, color = b) => {
+    for (let s of [-1, 1])
+      for (let j of [-1, 1]) {
+        B(color, s * r, h / 2, j * d, 0.061, h, 0.061);
+        B(m, s * r, 0.05, j * d, 0.067, 0.061, 0.067);
+      }
+  };
+  let frame = (h, d = 0.51) => {
+    legs(h, 0.37, d * 0.42);
+    block(h, 0.072, 0.85, d);
+    block(0.16, 0.067, 0.85, d);
+    B(b, 0, h * 0.5, -d * 0.47, 0.8, h, 0.04);
+  };
+  let jug = (x, y, z, mat, r = 0.08) => {
+    D(mat, x, y + r, z, r, 2 * r);
+    D(m, x, y + r * 2, z, r * 1.05, r * 0.24);
+    D(e, x, y + r * 0.95, z, r * 1.02, r * 0.5);
+  };
+  let sprout = (x, y, z, r = 0.14) => {
+    D(c, x, y + r * 0.65, z, r, r * 1.3);
+    D(b, x, y + r * 1.3, z, r * 1.06, 0.033);
+    for (let i = 0; i < 9; i++) {
+      let a = i * 2.4;
+      O(
+        i % 2 ? leaf7 : 0x81b354,
+        x + r * 0.66 * C(a),
+        y + r * 1.92,
+        z + r * 0.66 * S(a),
+        r * 0.29,
+        r * 1.33,
+        r * 0.33,
+        0.58 * S(a),
+        0,
+        -0.58 * C(a),
+      );
+    }
+  };
+  let shade = (y, r = 0.21) => {
+    D(m, 0, y, 0, 0.026, 2 * y);
+    D(k, 0, 0.034, 0, r, 0.061);
+    K(c, 0, 2 * y + 0.106, 0, r * 1.36, 0.41);
+    D(lit7, 0, 2 * y - 0.085, 0, r * 1.32, 0.038);
+    O(lit7, 0, 2 * y - 0.11, 0, 0.068, 0.089, 0.068);
+    glow(g, 0, 2 * y - 0.1, 0, 0.98, 0xffb061, 0.85);
+  };
+  let halo7 = (x, y, z) => glow(g, x, y, z, 0.95, 0xffb059, 0.6);
+  let back = (y, h, d = 0.26) => B(c, 0, y, -d, 0.8, h, 0.146, -0.14);
+  let slats = () => {
+    for (let i = -3; i <= 3; i++)
+      B(w, i * 0.107, 0.87, -0.304, 0.066, 0.67, 0.045, -0.16);
+  };
+  let color7 = [c, e, 0x385859, red7, m, leaf7];
+  switch (id) {
+    case 0:
+      legs(0.69);
+      block(0.7, 0.107);
+      block(0.26, 0.044, 0.75, 0.55);
+      B(b, 0, 1, -0.31, 0.79, 0.56, 0.05);
+      for (let j = 0; j < 6; j++) {
+        B(j % 2 ? m : k, j * 0.113 - 0.29, 1.08, -0.26, 0.025, 0.29, 0.03);
+        B(j % 2 ? c : e, j * 0.113 - 0.29, 0.96, -0.26, 0.047, 0.094, 0.05);
+      }
+      for (let j = 0; j < 3; j++)
+        B(w, -0.18, 0.791 + 0.05 * j, 0, 0.41, 0.048, 0.19, 0, j * 0.12);
+      B(c, 0.29, 0.734, 0.31, 0.165, 0.2, 0.14);
+      D(k, 0.29, 0.74, 0.42, 0.023, 0.17, P / 2);
+      break;
+    case 1:
+      frame(0.86, 0.7);
+      for (let j = 0; j < 3; j++)
+        for (let i = 0; i < 4 - j; i++) {
+          let x = (i - 1.5 + j * 0.5) * 0.181,
+            y = 0.29 + j * 0.177;
+          D(b, x, y, 0, 0.093, 0.66, P / 2);
+          D(e, x, y, 0.335, 0.08, 0.013, P / 2);
+          D(w, x, y, 0.343, 0.041, 0.012, P / 2);
+        }
+      break;
+    case 2:
+    case 7:
+      legs(0.19, 0.28, 0.23, k);
+      block(0.48, 0.66, 0.69, 0.62, id == 2 ? k : c);
+      block(0.82, 0.056, 0.77, 0.66, k);
+      B(m, 0, 0.486, 0.32, 0.57, 0.42, 0.025);
+      B(k, 0, 0.49, 0.34, 0.53, 0.376, 0.026);
+      if (id == 2) {
+        for (let i = 0; i < 7; i++)
+          K(
+            i % 2 ? lit7 : 0xff5820,
+            0.054 * (i - 3),
+            0.44,
+            0.36,
+            0.06,
+            0.12 + 0.19 * Math.abs(C(i)),
+          );
+        halo7(0, 0.48, 0.4);
+        D(k, 0, 1.25, -0.16, 0.089, 0.86);
+        D(m, 0, 1.58, -0.16, 0.095, 0.05);
+      } else {
+        for (let i = -2; i <= 2; i++)
+          D(e, i * 0.119, 0.731, 0.331, 0.033, 0.064, P / 2);
+        D(k, 0, 0.87, 0, 0.186, 0.07);
+        D(c, 0, 0.99, 0, 0.177, 0.174);
+        D(m, 0, 1.086, 0, 0.186, 0.04);
+        O(b, 0, 1.14, 0, 0.047, 0.04, 0.047);
+      }
+      break;
+    case 3:
+      legs(0.56);
+      block(0.58);
+      D(k, 0, 0.84, 0, 0.281, 0.166, P / 2);
+      D(0xa9abaa, 0, 0.84, 0.089, 0.213, 0.026, P / 2);
+      D(m, 0, 0.84, 0.12, 0.068, 0.24, P / 2);
+      for (let s of [-1, 1]) B(c, 0, 0.72, 0.2 * s, 0.077, 0.38, 0.068);
+      jug(0.302, 0.62, 0.161, c);
+      break;
+    case 4:
+      frame(0.56);
+      for (let j = -2; j < 3; j++) {
+        let x = j * 0.133;
+        D(b, x, 0.94, 0.195, 0.015, 1.36 + j * 0.105);
+        D(c, x, 0.54, 0.197, 0.032, 0.35);
+        D(m, x, 0.415, 0.237, 0.054, 0.059, P / 2);
+        O(j % 2 ? red7 : e, x + 0.035, 1.177, 0.194, 0.025, 0.06, 0.024);
+      }
+      break;
+    case 5:
+    case 10:
+    case 16:
+      frame(1.59);
+      block(0.88, 0.065, 0.84, 0.51);
+      block(1.26, 0.055, 0.84, 0.51);
+      if (id != 16) panel(0.514, 0.647, 0.79, 0.5);
+      for (let h of id == 16 ? [0.22, 0.553, 0.921, 1.299] : [0.921, 1.299]) {
+        if (id == 10) {
+          for (let i = 0; i < 3; i++)
+            for (let j = 0; j <= i + 1; j++)
+              D(
+                j % 2 ? c : e,
+                0.231 * (i - 1),
+                h + 0.023 + 0.033 * j,
+                0,
+                0.1,
+                0.029,
+              );
+        } else if (id == 16) {
+          for (let i = 0; i < 8; i++) {
+            let a = 0.186 + 0.093 * Math.abs(S(i * 4 + h));
+            B(
+              color7[(i + Math.floor(h * 10)) % 6],
+              i * 0.078 - 0.28,
+              h + a * 0.5,
+              0,
+              0.071,
+              a,
+              0.196,
+            );
+            B(m, i * 0.078 - 0.28, h + 0.048, 0.1, 0.066, 0.016, 0.009);
+          }
+        } else
+          for (let i = 0; i < 2; i++) {
+            B(
+              i == 0 ? c : b,
+              0.326 * (i - 0.5),
+              h + 0.117,
+              0,
+              0.303,
+              0.224,
+              0.36,
+            );
+            B(m, 0.326 * (i - 0.5), h + 0.139, 0.19, 0.083, 0.043, 0.02);
+          }
+      }
+      if (id == 16) block(0.517, 0.045, 0.81, 0.51);
+      break;
+    case 6:
+      frame(1.22);
+      for (let h of [0.2, 0.54, 0.91]) {
+        block(h - 0.033, 0.04, 0.807, 0.49);
+        for (let j = 0; j < 4; j++)
+          jug(
+            j * 0.162 - 0.24,
+            h,
+            0.049,
+            color7[(j + Math.floor(6 * h)) % 6],
+            0.066,
+          );
+      }
+      break;
+    case 8:
+      legs(0.62);
+      block(0.653);
+      D(c, 0, 0.772, 0, 0.22, 0.177);
+      D(m, 0, 0.879, 0, 0.23, 0.038);
+      O(k, 0, 0.919, 0, 0.057, 0.049, 0.056);
+      D(k, 0, 0.98, 0, 0.019, 0.367, 0, 0, P / 2);
+      for (let s of [-1, 1]) D(k, s * 0.17, 0.92, 0, 0.018, 0.15);
+      D(m, -0.217, 0.823, 0, 0.041, 0.22, 0, 0, 0.73);
+      break;
+    case 9:
+      frame(1.25);
+      for (let y of [0.21, 0.57, 0.94]) {
+        block(y - 0.03, 0.036, 0.799, 0.49);
+        for (let i = -1; i <= 1; i++) {
+          jug(i * 0.225, y, 0, 0xac1e40, 0.098);
+          O(leaf7, 0.224 * i, y + 0.219, 0, 0.055, 0.03, 0.04);
+        }
+      }
+      break;
+    case 11:
+      legs(0.35);
+      block(0.36);
+      B(c, 0, 0.408, 0, 0.35, 0.01, 0.66);
+      O(c, 0.03, 0.54, -0.121, 0.14, 0.116, 0.136);
+      D(m, 0.03, 0.65, -0.121, 0.12, 0.035);
+      for (let i of [-1, 1]) {
+        D(e, i * 0.22, 0.477, 0.12, 0.071, 0.14);
+        D(b, i * 0.22, 0.55, 0.12, 0.065, 0.01);
+      }
+      break;
+    case 12:
+    case 13:
+    case 14:
+    case 15:
+      legs(0.309);
+      block(0.319, 0.117, 0.88, 0.83);
+      if (id == 15) {
+        slats();
+        for (let i of [-1, 1]) {
+          let arc = mesh(
+            g,
+            new T.TorusGeometry(0.66, 0.031, 6, 28, 1.44),
+            pine,
+            i * 0.33,
+            0.69,
+            0,
+          );
+          arc.rotation.set(-2.27, P / 2, 0, "YXZ");
+        }
+      } else back(0.75, id == 14 ? 0.38 : 0.796, 0.34);
+      B(c, 0, 0.46, 0, 0.875, 0.204, 0.787);
+      if (id == 14) {
+        O(e, 0, 0.64, -0.258, 0.34, 0.116, 0.12);
+        for (let i = -3; i <= 3; i++)
+          B(i % 2 ? c : e, i * 0.125, 0.57, 0.117, 0.121, 0.059, 0.534);
+      } else {
+        for (let s of [-1, 1]) {
+          B(id == 12 ? w : c, 0.383 * s, 0.55, 0, 0.105, 0.27, 0.747);
+          O(
+            id == 13 ? e : c,
+            0.155 * s,
+            0.616,
+            -0.095,
+            0.165,
+            0.172,
+            0.11,
+            0.17,
+            0,
+            -s * 0.23,
+          );
+        }
+      }
+      break;
+    case 17:
+      legs(0.426, 0.192, 0.192);
+      D(b, 0, 0.411, 0, 0.348, 0.072);
+      O(c, 0, 0.52, 0, 0.359, 0.114, 0.358);
+      break;
+    case 18:
+      shade(0.681);
+      break;
+    case 19:
+      D(k, 0, 0.072, 0, 0.235, 0.14);
+      D(lit7, 0, 0.4, 0, 0.176, 0.56);
+      K(c, 0, 0.79, 0, 0.28, 0.284);
+      for (let i = 0; i < 4; i++)
+        D(b, 0.168 * C(i * 1.57), 0.404, 0.168 * S(i * 1.57), 0.02, 0.578);
+      halo7(0, 0.401, 0);
+      break;
+    case 20:
+      D(b, 0, 0.083, 0, 0.31, 0.151);
+      D(m, 0, 0.313, 0, 0.027, 0.38);
+      mesh(
+        g,
+        new T.TorusGeometry(0.31, 0.058, 10, 36, 4.55),
+        aqua7,
+        0,
+        0.712,
+        0,
+      ).rotation.z = 0.87;
+      O(lit7, 0.103, 0.745, 0, 0.073, 0.073, 0.073);
+      glow(g, 0, 0.69, 0, 1.2, 0x72ceff);
+      break;
+    case 21:
+      legs(0.458, 0.27, 0.17);
+      block(0.456, 0.061, 0.7, 0.454);
+      for (let i = -1; i <= 1; i++) {
+        let h = 0.32 + i * 0.091;
+        D(e, i * 0.22, 0.502 + h / 2, 0, 0.071, h);
+        O(lit7, i * 0.22, 0.56 + h, 0, 0.035, 0.073, 0.032);
+      }
+      halo7(0, 0.843, 0);
+      break;
+    case 22:
+      shade(0.45, 0.262);
+      for (let i = 0; i < 9; i++)
+        O(
+          i % 2 ? c : 0xc38dc7,
+          0.245 * C(0.7 * i),
+          0.921,
+          0.245 * S(0.7 * i),
+          0.106,
+          0.16,
+          0.101,
+        );
+      break;
+    case 23:
+      D(k, 0, 0.15, 0, 0.337, 0.291);
+      for (let i = 0; i < 7; i++) {
+        let h = 0.42 + Math.abs(S(i)) * 0.511;
+        D(i % 3 ? ice7 : aqua7, 0.2 * C(i), 0.3 + h / 2, 0.2 * S(i), 0.07, h);
+        K(aqua7, 0.2 * C(i), h + 0.39, 0.2 * S(i), 0.07, 0.2);
+      }
+      glow(g, 0, 0.9, 0, 1, ice7);
+      break;
+    case 24:
+      legs(0.543, 0.16, 0.16);
+      block(0.54, 0.061, 0.476, 0.476);
+      sprout(0, 0.58, 0, 0.201);
+      break;
+    case 25:
+      frame(1.43, 0.491);
+      for (let y of [0.19, 0.605, 1.046]) {
+        block(y - 0.032, 0.044, 0.775, 0.481);
+        for (let i = -1; i <= 1; i++) sprout(i * 0.235, y, 0, 0.105);
+      }
+      break;
+    case 26:
+      legs(0.51);
+      block(0.51);
+      D(c, 0, 0.64, 0, 0.289, 0.205);
+      D(b, 0, 0.98, 0, 0.052, 0.598, 0, 0, 0.25);
+      for (let i = -1; i <= 1; i++)
+        O(
+          leaf7,
+          i * 0.212,
+          1.222 - 0.169 * Math.abs(i),
+          0,
+          0.217,
+          0.142,
+          0.218,
+        );
+      break;
+    case 27:
+      O(c, 0, 0.272, 0, 0.231, 0.29, 0.231);
+      D(c, 0, 0.51, 0, 0.127, 0.237);
+      for (let j = 0; j < 13; j++) {
+        let a = j * 2.4;
+        beam(
+          g,
+          [0, 0.5, 0],
+          [0.207 * C(a), 1 + 0.068 * S(j * 4), 0.211 * S(a)],
+          0.009,
+          surface7(leaf7),
+        );
+        O(
+          0xba83cf,
+          0.207 * C(a),
+          1 + 0.068 * S(j * 4),
+          0.211 * S(a),
+          0.052,
+          0.145,
+          0.047,
+        );
+      }
+      break;
+    case 28:
+      D(b, 0, 0.197, 0, 0.136, 0.398);
+      for (let j = 0; j < 4; j++)
+        K(leaf7, 0, 0.536 + j * 0.254, 0, 0.46 - j * 0.077, 0.746);
+      for (let j = 0; j < 24; j++) {
+        let a = j * 2.4,
+          w = 0.391 - j * 0.012;
+        O(
+          j % 2 ? c : lit7,
+          w * C(a),
+          0.24 + j * 0.048,
+          w * S(a),
+          0.039,
+          0.039,
+          0.039,
+        );
+      }
+      O(lit7, 0, 1.62, 0, 0.078, 0.097, 0.078);
+      break;
+    case 29:
+      D(w, 0, 0.465, 0, 0.062, 0.913);
+      D(b, 0, 0.043, 0, 0.216, 0.082);
+      B(w, 0, 1, 0, 0.489, 0.419, 0.394);
+      D(k, 0, 1, 0.202, 0.093, 0.02, P / 2);
+      for (let i of [-1, 1])
+        B(c, i * 0.156, 1.289, 0, 0.44, 0.072, 0.525, 0, 0, -i * 0.631);
+      D(w, 0, 0.865, 0.252, 0.024, 0.187, P / 2);
+      break;
+    case 30:
+      legs(0.29);
+      panel(0.516, 0.521, 0.872, 0.642);
+      D(k, -0.105, 0.813, 0, 0.26, 0.057).name = "vinyl";
+      D(c, -0.105, 0.848, 0, 0.092, 0.01);
+      D(e, -0.141, 0.856, 0, 0.021, 0.014).name = "spin";
+      B(m, 0.193, 0.898, 0, 0.027, 0.03, 0.42, 0, 0.52);
+      break;
+    case 31:
+      panel(0.402, 0.792, 0.833, 0.535);
+      block(0.828, 0.08, 0.903, 0.631);
+      block(1.42, 0.092, 0.9, 0.625, k);
+      B(0x14617a, 0, 1.12, -0.24, 0.811, 0.5, 0.024);
+      for (let s of [-1, 1]) B(k, s * 0.395, 1.12, 0, 0.045, 0.59, 0.546);
+      for (let i = -1; i <= 1; i++) {
+        let o = O(
+          i ? 0xff9136 : ice7,
+          0,
+          1.11 + i * 0.113,
+          0.1,
+          0.123,
+          0.052,
+          0.051,
+        );
+        o.name = "swim" + i;
+      }
+      for (let j = 0; j < 9; j++)
+        O(
+          leaf7,
+          j * 0.082 - 0.31,
+          0.928,
+          0,
+          0.037,
+          0.114,
+          0.043,
+          0,
+          0,
+          S(j) * 0.36,
+        );
+      break;
+    case 32:
+      frame(1.736, 0.422);
+      D(w, 0, 1.37, 0.205, 0.347, 0.115, P / 2);
+      D(e, 0, 1.37, 0.267, 0.294, 0.012, P / 2);
+      for (let j = 0; j < 12; j++)
+        O(
+          k,
+          0.244 * C((j * P) / 6),
+          1.37 + 0.244 * S((j * P) / 6),
+          0.28,
+          0.018,
+          0.018,
+          0.018,
+        );
+      B(k, 0, 1.455, 0.282, 0.022, 0.184, 0.016);
+      B(k, 0.08, 1.35, 0.282, 0.184, 0.019, 0.018, 0, 0, -0.23);
+      let pend = node(g, 0, 1.04, 0);
+      pend.name = "pend";
+      part7(pend, base7, m, 0, -0.29, 0, 0.023, 0.58, 0.029);
+      part7(pend, ball7, m, 0, -0.606, 0, 0.133, 0.134, 0.057);
+      break;
+    case 33:
+      for (let j = 0; j < 3; j++)
+        beam(
+          g,
+          [0, 1, 0],
+          [0.39 * C(j * 2.094), 0, 0.39 * S(j * 2.094)],
+          0.036,
+          sill,
+        );
+      D(m, 0, 1.15, 0, 0.101, 0.85, 0, 0, 1.06);
+      D(k, -0.347, 1.348, 0, 0.124, 0.117, 0, 0, 1.06);
+      break;
+    case 34:
+      O(e, 0, 0.292, 0, 0.351, 0.33, 0.329);
+      O(e, 0, 0.755, 0, 0.26, 0.262, 0.247);
+      D(c, 0, 0.557, 0, 0.243, 0.106);
+      for (let s of [-1, 1]) O(k, 0.085 * s, 0.806, 0.225, 0.024, 0.025, 0.031);
+      K(0xff8c23, 0, 0.741, 0.302, 0.045, 0.159, P / 2);
+      D(c, 0, 1, 0, 0.235, 0.062);
+      D(c, 0, 1.111, 0, 0.156, 0.182);
+      break;
+    case 35:
+      D(k, 0, 0.187, 0, 0.316, 0.365);
+      D(m, 0, 0.399, 0, 0.337, 0.047);
+      D(m, 0, 0.593, 0, 0.066, 0.366);
+      let star = new T.Shape();
+      for (let j = 0; j < 10; j++) {
+        let r = j % 2 ? 0.192 : 0.411,
+          a = P / 2 + (j * P) / 5;
+        star[j ? "lineTo" : "moveTo"](r * C(a), r * S(a));
+      }
+      mesh(
+        g,
+        new T.ExtrudeGeometry(star, {
+          depth: 0.092,
+          bevelSize: 0.02,
+          bevelThickness: 0.018,
+          bevelSegments: 2,
+        }),
+        lit7,
+        0,
+        1,
+        0,
+      );
+      halo7(0, 1, 0.11);
+      break;
+  }
+  if (![11, 12, 13, 16, 17, 21, 24, 27, 28, 30, 34].includes(id))
+    B(c, 0, 0.079, 0.02, 0.24, 0.052, 0.063);
+  g.traverse((o) => {
+    if (o.isMesh && !o.material.transparent) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+  return g;
+};
+
+const studioScene = new T.Scene(),
+  iso7 = new T.OrthographicCamera(-6, 6, 5, -5, 0.1, 70),
+  eye7 = new T.PerspectiveCamera(71, 1, 0.04, 49);
+studioScene.background = new T.Color(0x102537);
+let daylight7 = new T.DirectionalLight(0xffdeb1, 2.28);
+daylight7.position.set(4, 8, 3);
+studioScene.add(daylight7, new T.HemisphereLight(0xfff1d6, 0x748bb0, 1.4));
+let lamplight = new T.PointLight(0xff9545, 14, 9);
+lamplight.position.set(-2, 2.56, -1);
+studioScene.add(lamplight);
+let rooms7 = node(studioScene),
+  floor7 = node(rooms7),
+  walls7 = node(rooms7),
+  placed7 = node(rooms7),
+  preview7 = node(rooms7),
+  floorMat7 = glaze(0x624638),
+  wallMat7 = glaze(0x324c51);
+const [board7, knob7, post7] = kit7(floor7);
+board7(black7, 0, -0.236, 0, 9.07, 0.403, 7.34);
+for (let i = -15; i <= 15; i++)
+  board7(floorMat7, 0, -0.055, i * 0.229, 8.92, 0.104, 0.223);
+floorMat7.map = cedar;
+for (let i of [-1, 1]) {
+  board7(gold7, 0, -0.016, 3.565 * i, 9, 0.07, 0.057);
+  board7(bark7, 4.475 * i, -0.03, 0, 0.064, 0.083, 7.21);
+}
+let backdrop7 = texture((q, n) => {
+  let g = q.createLinearGradient(0, 0, 0, n);
+  g.addColorStop(0, "#081536");
+  g.addColorStop(0.55, "#2d8693");
+  g.addColorStop(1, "#cedaf5");
+  q.fillStyle = g;
+  q.fillRect(0, 0, n, n);
+  for (let x = 0; x < n; x++) {
+    let y = 135 + 44 * S(x * 0.016);
+    q.fillStyle = "rgba(93,255,177," + (0.21 + 0.12 * S(x * 0.63)) + ")";
+    q.fillRect(x, y - 100, 1, 110 + S(x * 0.077) * 11);
+  }
+  dab(q, 365, 122, 38, 38, "#fff6c7");
+  for (let j = 0; j < 200; j++) dab(q, rand() * n, rand() * 272, 1, 1, "white");
+  for (let i = 0; i < 37; i++) {
+    let x = rand() * n,
+      y = rand() * 155 + 222;
+    q.fillStyle = i % 3 ? "#142e40" : "#20495e";
+    q.beginPath();
+    q.moveTo(x, y);
+    q.lineTo(x - 55, n);
+    q.lineTo(x + 55, n);
+    q.fill();
+  }
+});
+function makeWall(g, width) {
+  let [B, O, D] = kit7(g);
+  B(wallMat7, 0, 1.4, -0.08, width, 2.8, 0.135);
+  for (let j = 0; j < 12; j++)
+    B(black7, 0, 0.218 * j, 0.003, width, 0.011, 0.018);
+  B(pine, 0, 2.82, 0, width, 0.148, 0.195);
+  B(pine, 0, 0.09, 0, width, 0.18, 0.112);
+  let window = mesh(
+    g,
+    new T.PlaneGeometry(3.71, 1.91),
+    new T.MeshBasicMaterial({ map: backdrop7 }),
+    0,
+    1.56,
+    0.036,
+  );
+  for (let i of [-1, 1]) B(pine, 0, 1.56 + i * 0.95, 0.095, 3.97, 0.123, 0.204);
+  for (let i = -2; i <= 2; i++) B(sill, i * 0.92, 1.56, 0.12, 0.062, 1.9, 0.07);
+  for (let s of [-1, 1]) {
+    B(pine, s * (width / 2 - 0.084), 1.38, 0.01, 0.18, 2.76, 0.184);
+    for (let y of [1.05, 1.83]) B(pine, s * 2.67, y, 0.14, 1.01, 0.09, 0.26);
+    for (let j = 0; j < 9; j++) {
+      let a = 0.22 + 0.17 * rand();
+      B(
+        mats6[j % 5],
+        s * 2.67 + (j - 4) * 0.094,
+        1.88 + a / 2,
+        0.126,
+        0.078,
+        a,
+        0.155,
+      );
+    }
+    O(lit7, s * 2.65, 1.34, 0.14, 0.15, 0.208, 0.153);
+    glow(g, s * 2.65, 1.34, 0.21, 1.67, 0xffa752, 0.73);
+  }
+  for (let i = -12; i <= 12; i++) {
+    let x = (i * width) / 26,
+      y = 2.52 + 0.17 * C(i * 0.43);
+    O(i % 3 ? lit7 : aqua7, x, y, 0.21, 0.038, 0.06, 0.038);
+    if (i % 3 == 1) glow(g, x, y, 0.21, 0.53, 0xffb469);
+  }
+}
+let rear7 = node(rooms7),
+  east7 = node(rear7, 4.46, 0, 0),
+  south7 = node(rear7, 0, 0, 3.55);
+east7.rotation.y = -P / 2;
+south7.rotation.y = P;
+makeWall(east7, 7.1);
+makeWall(south7, 9);
+let roof7 = part7(rear7, base7, sill, 0, 2.98, 0, 9, 0.16, 7.2);
+for (let i = -2; i <= 2; i++)
+  part7(rear7, base7, pine, i * 1.84, 2.84, 0, 0.13, 0.18, 7.2);
+let north7 = node(walls7, 0, 0, -3.55),
+  west7 = node(walls7, -4.46, 0, 0);
+west7.rotation.y = P / 2;
+makeWall(north7, 9);
+makeWall(west7, 7.1);
+let editRug8 = mainRug8.clone();
+editRug8.position.set(0, 0.011, 0.46);
+editRug8.scale.setScalar(1.25);
+floor7.add(editRug8);
+let border8 = node(floor7);
+for (let s of [-1, 1]) {
+  plank(border8, fabric8, 4.44 * s, 0.27, 0, 0.066, 0.58, 7.1);
+  plank(border8, roof8, 3.52 * s, 0.223, 3.54, 1.85, 0.48, 0.08);
+}
+plank(border8, fabric8, 0, 0.42, -3.55, 8.91, 0.87, 0.052);
+for (let j = -8; j <= 8; j++) {
+  let x = 0.518 * j;
+  obj(border8, soft, 0xffeac5, x, 0.92, -3.55, 0.057, 0.074, 0.057, true);
+  glow(border8, x, 0.92, -3.55, 0.64, 0xffb055);
+}
+let grid7 = new T.Group();
+rooms7.add(grid7);
+let slots7 = [],
+  pointer7 = new T.Raycaster(),
+  zero7 = new T.Vector2();
+function valid11(i, k = ledger.tier) {
+  return (
+    i >= 0 &&
+    i < 48 &&
+    (k === 2 || (i >= 8 && i < 40 && Math.abs((i % 8) - 3.5) < 2 + k))
+  );
+}
+function coord7(n) {
+  return [((n % 8) - 3.5) * 1.055, (Math.floor(n / 8) - 2.5) * 1.055];
+}
+for (let i = 0; i < 48; i++) {
+  let [x, z] = coord7(i),
+    m = mesh(
+      grid7,
+      new T.PlaneGeometry(1.019, 1.019),
+      new T.MeshBasicMaterial({
+        color: 0xcbe8e1,
+        transparent: true,
+        opacity: 0.086,
+        depthWrite: false,
+      }),
+      x,
+      0.023,
+      z,
+    );
+  m.rotation.x = -P / 2;
+  m.userData.slot = i;
+  slots7.push(m);
+}
+let shelf7 = new Map();
+function piece7(id, h) {
+  let key = id * 5 + h;
+  if (!shelf7.has(key)) shelf7.set(key, furniture7(id, h));
+  let f = shelf7.get(key).clone();
+  if (globalThis.ready9) polish9(f);
+  return f;
+}
+function point7(m, slot, rot) {
+  let [a, b] = coord7(slot);
+  m.position.set(a, 0.03, b);
+  m.rotation.y = (rot * P) / 2;
+}
+function populate7() {
+  if (!work7) return;
+  placed7.clear();
+  preview7.clear();
+  for (let [i, p] of ledger.pieces.entries())
+    if (p.slot >= 0 && !(owned7 == i && !walk7)) {
+      let m = piece7(p.id, p.hue);
+      point7(m, p.slot, p.rot);
+      placed7.add(m);
+      let sh = mesh(
+        m,
+        new T.PlaneGeometry(1.22, 1.19),
+        new T.MeshBasicMaterial({
+          map: shade,
+          color: 0x130b06,
+          transparent: true,
+          opacity: 0.78,
+          depthWrite: false,
+        }),
+      );
+      sh.rotation.x = -P / 2;
+      sh.position.y = 0.002;
+    }
+  if (pick7 >= 0 && !walk7) {
+    let m = piece7(pick7, tint7);
+    preview7.add(m);
+    let a = ledger.pieces[owned7]?.slot ?? -1;
+    let target =
+      hover7 >= 0
+        ? hover7
+        : a >= 0
+          ? a
+          : ledger.pieces.some((p) => p.slot == 26)
+            ? slots7.findIndex(
+                (_, i) => valid11(i) && !ledger.pieces.some((p) => p.slot == i),
+              )
+            : 26;
+    if (target >= 0) {
+      point7(m, target, rotation7);
+      m.position.y = 0.145;
+    } else preview7.visible = false;
+  }
+  updateTiles7();
+}
+function updateTiles7() {
+  let index = hover7 >= 0 ? hover7 : (ledger.pieces[owned7]?.slot ?? -1);
+  for (let i = 0; i < 48; i++) {
+    let busy = ledger.pieces.some((p, k) => p.slot == i && k != owned7),
+      m = slots7[i].material;
+    if (!valid11(i)) {
+      m.opacity = 0.09;
+      m.color.set(0x041123);
+      continue;
+    }
+    m.opacity = i == index ? 0.58 : busy ? 0.028 : 0.086;
+    m.color.set(i == index ? (busy ? 0xe26b50 : 0xa3f7cd) : 0xf3dbab);
+  }
+  if (preview7.children.length && hover7 >= 0) {
+    let o = preview7.children[0];
+    point7(o, hover7, rotation7);
+    o.position.y = 0.12;
+  }
+}
+function adjust7() {
+  let mobile = innerWidth <= 820,
+    w = mobile ? innerWidth : innerWidth - 336,
+    h = mobile ? innerHeight * 0.53 : innerHeight;
+  w = Math.max(1, w);
+  let scale = Math.max(12.3 / w, 11.6 / h) / zoom7;
+  iso7.left = (-innerWidth * scale) / 2 - (mobile ? 0 : 168 * scale);
+  iso7.right = iso7.left + innerWidth * scale;
+  iso7.top = innerHeight * scale * (mobile ? 0.27 : 0.5);
+  iso7.bottom = iso7.top - innerHeight * scale;
+  iso7.position.set(10 * S(angle7), 11, 10 * C(angle7));
+  iso7.lookAt(0, 0.63, 0);
+  iso7.updateProjectionMatrix();
+  iso7.updateMatrixWorld();
+  eye7.aspect = innerWidth / innerHeight;
+  eye7.updateProjectionMatrix();
+}
+function hit7(e) {
+  zero7.set(
+    (e.clientX / innerWidth) * 2 - 1,
+    1 - (e.clientY / innerHeight) * 2,
+  );
+  pointer7.setFromCamera(zero7, iso7);
+  return (
+    pointer7.intersectObjects(
+      slots7.filter((_, i) => valid11(i)),
+      false,
+    )[0]?.object.userData.slot ?? -1
+  );
+}
+function paint7(dt) {
+  if (walk7) {
+    let f = (keys.w ? 1 : 0) - (keys.s ? 1 : 0),
+      v = (keys.d ? 1 : 0) - (keys.a ? 1 : 0);
+    roomYaw +=
+      ((keys.arrowleft ? 1 : 0) - (keys.arrowright ? 1 : 0)) * dt * 1.65;
+    roomX = T.MathUtils.clamp(
+      roomX + (v * C(roomYaw) - f * S(roomYaw)) * dt * 2.7,
+      -4.08,
+      4.08,
+    );
+    roomZ = T.MathUtils.clamp(
+      roomZ - (f * C(roomYaw) + v * S(roomYaw)) * dt * 2.7,
+      -3.19,
+      3.25,
+    );
+    eye7.position.set(roomX, 1.55, roomZ);
+    eye7.rotation.set(roomPitch, roomYaw, 0, "YXZ");
+  }
+  editRug8.visible = layout.rug;
+  let time = performance.now() * 0.001;
+  placed7.traverse((o) => {
+    if (o.name == "pend") o.rotation.z = 0.32 * S(time * 2.7);
+    if (o.name.startsWith("swim"))
+      o.position.x = 0.25 * S(time * 1.2 + Number(o.name.slice(4)) * 2);
+    if (o.name == "spin") {
+      o.position.x = -0.105 + 0.05 * S(time * 4);
+      o.position.z = 0.05 * C(time * 4);
+    }
+  });
+  walls7.visible = false;
+  rear7.visible = false;
+  grid7.visible = !walk7;
+  preview7.visible = !walk7 && preview7.children.length > 0;
+  west7.visible = walk7 || angle7 > -0.24;
+  r.render(studioScene, walk7 ? eye7 : iso7);
+}
+
+let tab7 = 0;
+function note7(s) {
+  notice7 = s;
+  $("notice7").textContent = s;
+}
+function setSelect7(id, index = -1) {
+  pick7 = id;
+  owned7 = index;
+  tint7 = index >= 0 ? ledger.pieces[index].hue : 0;
+  rotation7 = index >= 0 ? ledger.pieces[index].rot : 0;
+  hover7 = -1;
+  note7(
+    id < 0
+      ? "놓인 가구를 눌러 옮기세요. G로 나가면 텐트에 반영됩니다."
+      : stock7[id][0] +
+          (index < 0
+            ? " 미리보기 · 재료를 모아 제작하세요"
+            : " · 빈 칸을 눌러 배치하세요"),
+  );
+  populate7();
+  render7();
+}
+function craftNew7() {
+  if (pick7 < 0 || !afford7(pick7) || ledger.pieces.length >= 128)
+    return note7("재료가 부족하거나 보관함이 가득 찼어요.");
+  cost7(pick7).forEach((v, i) => (ledger.stock[i] -= v));
+  ledger.pieces.push({ id: pick7, slot: -1, rot: rotation7, hue: tint7 });
+  tone(740);
+  keep7();
+  setSelect7(pick7, ledger.pieces.length - 1);
+  note7(stock7[pick7][0] + " 제작 완료 · 바닥을 클릭해 배치하세요");
+}
+function move7(slot) {
+  if (!valid11(slot))
+    return note7("밝은 칸에 가구를 놓으세요. Y에서 텐트를 확장할 수 있어요.");
+  let other = ledger.pieces.findIndex((p) => p.slot == slot);
+  if (other >= 0 && owned7 < 0) {
+    tab7 = 1;
+    setSelect7(ledger.pieces[other].id, other);
+    return;
+  }
+  if (owned7 < 0) {
+    if (pick7 >= 0) note7("지금은 미리보기입니다. 먼저 가구를 제작하세요.");
+    return;
+  }
+  if (other >= 0 && other != owned7)
+    return note7("이미 가구가 있어요. 빈 칸을 골라 주세요.");
+  let p = ledger.pieces[owned7];
+  Object.assign(p, { slot, rot: rotation7, hue: tint7 });
+  tone(550);
+  hang7();
+  setSelect7(-1);
+  note7(stock7[p.id][0] + " 배치 완료 · " + stock7[p.id][2]);
+  earn7();
+  keep7();
+  render7();
+  note7(notice7);
+}
+function change7() {
+  if (owned7 >= 0) {
+    Object.assign(ledger.pieces[owned7], { rot: rotation7, hue: tint7 });
+    hang7();
+    keep7();
+  }
+  populate7();
+  render7();
+}
+function stash7() {
+  if (owned7 < 0) return;
+  ledger.pieces[owned7].slot = -1;
+  ledger.pins = ledger.pins.map((k) => (k == owned7 ? -1 : k));
+  hang7();
+  keep7();
+  setSelect7(-1);
+  note7("보관 완료 · 내 가구에서 다시 배치할 수 있어요.");
+}
+function guide7(i) {
+  guided8 = true;
+  tracked7 = i;
+  if (work7) toggle7();
+  if (state == 0 || state == 3) $("calm").click();
+  say(
+    i < 0
+      ? "화살표를 따라 야영지로 돌아가세요."
+      : (i == 12 ? "버섯" : materials7[i]) +
+          " 위치 추적 중 · 가까이서 E로 채집",
+  );
+}
+function drawMap7() {
+  let q = $("map7").getContext("2d");
+  q.fillStyle = "#182e38";
+  q.fillRect(0, 0, 540, 540);
+  q.translate(270, 270);
+  for (let r of [120, 176, 240]) {
+    q.beginPath();
+    q.arc(0, 0, r, 0, tau);
+    q.strokeStyle = "#4b6874";
+    q.stroke();
+  }
+  for (let p of plants7)
+    dab(
+      q,
+      p.x * 16,
+      p.z * 16,
+      p.id == tracked7 ? 10 : 6,
+      p.id == tracked7 ? 10 : 6,
+      p.g.visible ? hues7[p.id] : "#49606a",
+    );
+  q.fillStyle = "#ffddb0";
+  q.fillRect(-10, -10, 20, 20);
+  q.translate(x * 16, z * 16);
+  q.rotate(-yaw);
+  q.beginPath();
+  q.moveTo(0, -16);
+  q.lineTo(-10, 12);
+  q.lineTo(0, 7);
+  q.lineTo(10, 12);
+  q.fillStyle = "white";
+  q.fill();
+  $("map7").onclick = (e) => {
+    let v = e.target.getBoundingClientRect(),
+      a = (((e.clientX - v.left) * 540) / v.width - 270) / 16,
+      b = (((e.clientY - v.top) * 540) / v.height - 270) / 16;
+    let n = plants7.find((p) => Math.hypot(a - p.x, b - p.z) < 0.75);
+    if (n) guide7(n.id);
+    else if (Math.hypot(a, b) < 1.5) guide7(-1);
+  };
+}
+function render7() {
+  let el = $("page7"),
+    str = "",
+    tabs = ["craftTab", "storeTab", "mapTab", "setTab"];
+  tabs.forEach((n, i) => $(n).classList.toggle("active", tab7 == i));
+  if (tab7 == 0) {
+    str =
+      "<div id=cats7>" +
+      groups7
+        .map(
+          (n, i) =>
+            '<button data-cat="' +
+            i +
+            '" class="' +
+            (i == cat7 ? "active" : "") +
+            '">' +
+            n +
+            "</button>",
+        )
+        .join("") +
+      "</div><div id=list7>";
+    for (let i = cat7 * 6; i < cat7 * 6 + 6; i++)
+      str +=
+        '<button class="' +
+        (i == pick7 ? "active" : "") +
+        '" data-pick="' +
+        i +
+        '">' +
+        stock7[i][0] +
+        '<br><span style="font-size:11px;color:' +
+        (afford7(i) ? "#85dac0" : "#acc3c7") +
+        '">' +
+        (afford7(i)
+          ? "제작 가능"
+          : "재료 " +
+            cost7(i).reduce(
+              (s, n, j) => s + Math.max(0, n - ledger.stock[j]),
+              0,
+            ) +
+            "개 부족") +
+        "</span></button>";
+    str += "</div>";
+  } else if (tab7 == 1) {
+    str =
+      "<h3>보관 · 배치　" +
+      ledger.pieces.length +
+      " / 128</h3><p>배치 " +
+      ledger.pieces.filter((p) => p.slot >= 0).length +
+      " / " +
+      [16, 24, 48][ledger.tier] +
+      "칸 · 같은 효과는 한 번만 적용</p><div id=list7>" +
+      ledger.pieces
+        .map(
+          (p, i) =>
+            '<button data-own="' +
+            i +
+            '" class="' +
+            (owned7 == i ? "active" : "") +
+            '">' +
+            stock7[p.id][0] +
+            "<br>" +
+            (p.slot < 0 ? "보관 중" : "배치 " + (p.slot + 1)) +
+            "</button>",
+        )
+        .join("") +
+      "</div>";
+    if (!ledger.pieces.length)
+      str += "<p>자작나무 2개로 첫 목공대를 만들어 보세요.</p>";
+  } else if (tab7 == 2) {
+    str =
+      "<h3>채집 지도 · " +
+      (ledger.found.toString(2).split("1").length - 1) +
+      ' / 12</h3><p>흰 화살표는 내 위치, 가운데 사각형은 캠프입니다. 재료를 누르면 가까운 채집지로 안내해요.</p><canvas id=map7 width=540 height=540></canvas><button data-track="-1">캠프로 길 찾기</button> <button data-track="12">버섯 찾기</button><p>흰 자작나무는 톱질하고, 버섯은 나무 밑에서 따세요. 재료를 바라보고 E를 길게 누릅니다.</p>';
+  } else {
+    str =
+      "<h3>겨울 공방 수첩</h3><p>채집 " +
+      ledger.total +
+      "개 · 배치 " +
+      kinds7() +
+      "종<br>한 세트를 동시에 배치하면 보상을 계속 유지합니다.</p>";
+    goals7.forEach(([label, ids, bonus], i) => {
+      str +=
+        "<hr><strong>" +
+        label +
+        (achieved7(i) ? "　✓ 완료" : "") +
+        "</strong><p>" +
+        bonus +
+        "</p>" +
+        ids
+          .map(
+            (n) =>
+              '<button data-show="' +
+              n +
+              '">' +
+              (placed(n) ? "✓ " : "") +
+              stock7[n][0] +
+              "</button>",
+          )
+          .join(" ");
+    });
+  }
+  if (pick7 >= 0 && tab7 < 2) {
+    let data = stock7[pick7];
+    str +=
+      "<div id=info7><h3>" +
+      data[0] +
+      "</h3><p>" +
+      data[2] +
+      "</p><div class=row7>" +
+      styles7
+        .map(
+          (c, i) =>
+            '<button aria-label="색상 ' +
+            (i + 1) +
+            '" data-hue="' +
+            i +
+            '" class="dot7 ' +
+            (tint7 == i ? "chosen7" : "") +
+            '" style="background:#' +
+            c.toString(16) +
+            '"></button>',
+        )
+        .join("") +
+      "</div>";
+    if (owned7 < 0)
+      str +=
+        "<p>재료를 누르면 위치를 추적해요.</p>" +
+        cost7(pick7)
+          .map((n, i) =>
+            n
+              ? '<button data-track="' +
+                i +
+                '" style="color:' +
+                (ledger.stock[i] < n ? "#ffb88d" : "#8af3c3") +
+                '">' +
+                materials7[i] +
+                " " +
+                ledger.stock[i] +
+                "/" +
+                n +
+                "</button>"
+              : "",
+          )
+          .join(" ") +
+        "<button class=primary7 id=craft7 " +
+        (afford7(pick7) ? "" : "disabled") +
+        ">제작하기</button>";
+    else str += "<p>빈 칸 클릭 · R 회전 · 보관하면 효과가 꺼져요.</p>";
+    str += "</div>";
+  }
+  str +=
+    "<h3>재료 가방</h3><div id=stock7>" +
+    materials7
+      .map(
+        (n, i) =>
+          '<button data-track="' +
+          i +
+          '" style="color:' +
+          hues7[i] +
+          '">' +
+          n +
+          " " +
+          ledger.stock[i] +
+          "</button>",
+      )
+      .join("") +
+    "</div>";
+  if (tab7 == 2)
+    str += zone7
+      .map(
+        (z, i) =>
+          "<p>" +
+          z +
+          "<br>" +
+          zoneIDs[i].map((j) => materials7[j]).join(" · ") +
+          "</p>",
+      )
+      .join("");
+  el.innerHTML = str;
+  if (tab7 == 2) drawMap7();
+  $("saved7").textContent = persist7
+    ? "이 브라우저에 자동 저장 · 다른 파일로 옮기기 전 저장 파일을 받아 두세요."
+    : "자동 저장 불가 · 저장 파일을 받아 두세요.";
+  $("put7").disabled = owned7 < 0;
+  $("rotate7").disabled = pick7 < 0;
+}
+$("page7").onclick = (e) => {
+  let b = e.target.closest("button");
+  if (!b) return;
+  let d = b.dataset;
+  if (b.id == "craft7") craftNew7();
+  if ("cat" in d) {
+    cat7 = +d.cat;
+    setSelect7(cat7 * 6);
+  }
+  if ("pick" in d) setSelect7(+d.pick);
+  if ("own" in d) setSelect7(ledger.pieces[+d.own].id, +d.own);
+  if ("track" in d) guide7(+d.track);
+  if ("hue" in d) {
+    tint7 = +d.hue;
+    change7();
+  }
+  if ("show" in d) {
+    tab7 = 0;
+    cat7 = Math.floor(d.show / 6);
+    setSelect7(+d.show);
+  }
+};
+["craftTab", "storeTab", "mapTab", "setTab"].forEach(
+  (n, i) =>
+    ($(n).onclick = () => {
+      tab7 = i;
+      setSelect7(i == 0 ? cat7 * 6 : -1);
+      if (i == 2) note7("재료 이름이나 지도 위의 점을 선택하세요.");
+    }),
+);
+function theme7() {
+  floorMat7.color.set([0xc98c62, 0xe1b995, 0x905e51][ledger.palette]);
+  floor8.color.copy(floorMat7.color);
+  floor8.map = cedar;
+  floor8.needsUpdate = true;
+  wallMat7.color.set([0x34565b, 0x576b50, 0x57384b][ledger.palette]);
+  lamplight.color.set([0xff9e50, 0xffddb5, 0xff917d][ledger.palette]);
+}
+function walkView7(v) {
+  walk7 = v;
+  roomX = 0;
+  roomZ = 3.26;
+  roomYaw = 0;
+  roomPitch = -0.23;
+  keys = {};
+  $("studio7").classList.toggle("walk7", v);
+  $("look7").textContent = v ? "배치 편집" : "텐트로 가기";
+  note7(
+    v
+      ? "WASD 이동 · 드래그로 둘러보기 · Esc 편집"
+      : "가구 제작 후 빈 칸 클릭 · G로 나가면 텐트에 반영됩니다.",
+  );
+  populate7();
+}
+function toggle7() {
+  if (nap9 || editing || state == 2) return;
+  freeMouse11();
+  work7 = !work7;
+  keys = {};
+  drag = null;
+  held = false;
+  document.body.classList.toggle("work7", work7);
+  $("studio7").hidden = !work7;
+  if (work7) {
+    walkView7(false);
+    adjust7();
+    theme7();
+    setSelect7(tab7 == 0 ? cat7 * 6 : -1);
+    if (!ledger.total && tab7 == 0)
+      note7("자작나무를 눌러 길 찾기 · 제작한 뒤 빈 칸을 눌러 배치");
+  } else {
+    homeSync8();
+    walk7 = false;
+    last = performance.now();
+    r.shadowMap.needsUpdate = true;
+  }
+}
+$("open7").onclick = $("exit7").onclick = toggle7;
+$("trail7").onclick = () => {
+  tab7 = 2;
+  toggle7();
+};
+$("theme7").onclick = () => {
+  ledger.palette = (ledger.palette + 1) % 3;
+  theme7();
+  keep7();
+};
+$("look7").onclick = () => walkView7(!walk7);
+$("pan7").onclick = () => {
+  angle7 = angle7 > 0.2 ? -0.48 : angle7 < -0.2 ? 0 : 0.52;
+  adjust7();
+};
+$("plus7").onclick = () => {
+  zoom7 = Math.min(1.65, zoom7 + 0.13);
+  adjust7();
+};
+$("minus7").onclick = () => {
+  zoom7 = Math.max(0.78, zoom7 - 0.13);
+  adjust7();
+};
+$("rotate7").onclick = () => {
+  if (pick7 >= 0) {
+    rotation7 = (rotation7 + 1) % 4;
+    change7();
+  }
+};
+$("put7").onclick = stash7;
+$("esc7").onclick = () => setSelect7(-1);
+$("save7").onclick = () => {
+  let a = document.createElement("a");
+  a.href = URL.createObjectURL(
+    new Blob([JSON.stringify(ledger)], { type: "application/json" }),
+  );
+  a.download = "Aurora-Workshop.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+};
+$("read7").onclick = () => $("file7").click();
+$("file7").onchange = async (e) => {
+  try {
+    let f = e.target.files[0];
+    if (!f) return;
+    let v = read7(JSON.parse(await f.text()));
+    if (!confirm("현재 공방 가구와 재료를 저장 파일로 교체할까요?")) return;
+    ledger = v;
+    campSize11();
+    hang7();
+    plants7.forEach(
+      (p) => (p.g.visible = !(ledger.clock[p.index] > Date.now())),
+    );
+    keep7();
+    theme7();
+    setSelect7(-1);
+    note7("공방을 불러왔어요.");
+  } catch {
+    note7("공방 저장 파일을 확인해 주세요.");
+  } finally {
+    e.target.value = "";
+  }
+};
+let keyOld7 = onkeydown;
+onkeydown = (e) => {
+  if (nap9) {
+    if (e.code == "Escape" && !e.repeat) pause();
+    if (e.code == "Space") {
+      e.preventDefault();
+      if (!e.repeat) $("skip9").click();
+    }
+    return;
+  }
+  if (e.code == "KeyG" && !e.repeat) {
+    toggle7();
+    return;
+  }
+  if (!work7) return keyOld7(e);
+  let k = e.code.replace("Key", "").toLowerCase();
+  keys[k] = true;
+  if (e.repeat) return;
+  if (k == "escape") {
+    if (walk7) walkView7(false);
+    else toggle7();
+  }
+  if (k == "r" && !walk7) $("rotate7").click();
+};
+let down7 = r.domElement.onpointerdown,
+  moveOld7 = r.domElement.onpointermove;
+r.domElement.onpointerdown = (e) => {
+  if (!work7 || walk7) return down7(e);
+  move7(hit7(e));
+};
+r.domElement.onpointermove = (e) => {
+  if (!work7) return moveOld7(e);
+  if (walk7) {
+    if (drag) {
+      roomYaw -= (e.clientX - drag[0]) * 0.005;
+      roomPitch = T.MathUtils.clamp(
+        roomPitch - (e.clientY - drag[1]) * 0.005,
+        -1.4,
+        1.22,
+      );
+      drag = [e.clientX, e.clientY];
+    }
+    return;
+  }
+  let n = hit7(e);
+  if (n != hover7) {
+    hover7 = n;
+    updateTiles7();
+  }
+};
+window.addEventListener("resize", adjust7);
+
+function hang7() {
+  theme7();
+  homeSync8();
+}
+function batch7() {
+  const sets = new Map();
+  for (let p of plants7) {
+    if (p.id === 0) continue;
+    p.g.updateMatrixWorld(true);
+    for (let o of p.g.children)
+      if (o.isMesh && o !== p.badge) {
+        let k = o.geometry.uuid + o.material.uuid;
+        if (!sets.has(k)) sets.set(k, []);
+        sets.get(k).push([o, p]);
+        o.visible = false;
+      }
+  }
+  for (let all of sets.values()) {
+    let o = all[0][0],
+      m = new T.InstancedMesh(o.geometry, o.material, all.length);
+    m.frustumCulled = false;
+    all.forEach(([obj, p], i) => {
+      m.setMatrixAt(i, obj.matrixWorld);
+      (p.instances ??= []).push([m, i, obj.matrixWorld.clone()]);
+    });
+    scene.add(m);
+  }
+}
+const none7 = new T.Matrix4().makeScale(0, 0, 0);
+function sync7(p) {
+  if (p.was === p.g.visible) return;
+  p.was = p.g.visible;
+  for (let [g, i, m] of p.instances || []) {
+    g.setMatrixAt(i, p.was ? m : none7);
+    g.instanceMatrix.needsUpdate = true;
+  }
+}
+batch7();
+plants7.forEach(sync7);
+
+let char8 = texture((q, n) => {
+  q.fillStyle = "#1b0f0e";
+  q.fillRect(0, 0, n, n);
+  for (let i = 0; i < 900; i++) {
+    let x = rand() * n,
+      y = rand() * n;
+    q.fillStyle = i % 11 ? "#5d3527a1" : "#ec4a11";
+    q.fillRect(x, y, rand() * 6, rand() * 80);
+  }
+  for (let i = 0; i < 32; i++) {
+    let x = rand() * 512;
+    q.strokeStyle = i % 3 ? "#110c0a" : "#ff8825";
+    q.lineWidth = i % 3 ? 8 : 2;
+    q.beginPath();
+    for (let y = 0; y <= 512; y += 33) q.lineTo(x + 13 * S(y * 0.061 + i), y);
+    q.stroke();
+  }
+});
+let coal8 = new T.MeshStandardMaterial({
+  map: char8,
+  emissiveMap: char8,
+  emissive: 0xff6819,
+  roughness: 0.98,
+});
+let hot8 = new T.MeshBasicMaterial({ color: 0xff6826 }),
+  ash8 = node(scene);
+for (let j = 0; j < 7; j++) {
+  let a = j * 2.39,
+    o = mesh(
+      ash8,
+      new T.CylinderGeometry(0.084, 0.108, 0.94, 11),
+      coal8,
+      0.172 * C(a),
+      0.208 + j * 0.039,
+      0.158 * S(a),
+    );
+  o.rotation.set(1.23, a, 0, "YXZ");
+}
+for (let j = 0; j < 64; j++) {
+  let a = j * 2.4,
+    r = 0.53 * rand();
+  part7(
+    ash8,
+    rock,
+    j % 4 ? hot8 : coal8,
+    r * C(a),
+    0.087,
+    r * S(a),
+    0.03 + 0.059 * rand(),
+    0.022 + rand() * 0.036,
+    0.044,
+  );
+}
+let flameSheets = [];
+for (let j = 0; j < 7; j++) {
+  let m = mesh(
+    scene,
+    new T.PlaneGeometry(1, 1, 6, 12),
+    new T.ShaderMaterial({
+      uniforms: { time: { value: 0 }, seed: { value: j } },
+      transparent: true,
+      depthWrite: false,
+      side: T.DoubleSide,
+      blending: T.AdditiveBlending,
+      vertexShader: `varying vec2 v;uniform float time,seed;void main(){v=uv;vec3 p=position;p.x+=.12*uv.y*sin(seed+time*3.-uv.y*4.);gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
+      fragmentShader: `uniform float time,seed;varying vec2 v;
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float noise(vec2 q){vec2 i=floor(q),f=fract(q);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.)),f.x),f.y);}
+void main(){float t=time*2.8+seed*17.,y=v.y;vec2 q=vec2(v.x*4.+seed,y*3.-t);float f=noise(q)*.6+noise(q*2.1)*.3+noise(q*4.)*.1;
+float x=abs(v.x-.5+(f-.5)*.43+.07*sin(t+y*8.));
+float h=.32-x-.37*y+(f-.42)*.59;float a=smoothstep(-.08,.08,h)*smoothstep(0.,.17,y)*(1.-smoothstep(.73,.99,y));vec3 col=mix(vec3(1.,.105,.008),vec3(1.,.71,.14),smoothstep(.02,.24,h));gl_FragColor=vec4(col,a*.68);}`,
+    }),
+  );
+  flameSheets.push(m);
+}
+let saw8 = node(cam),
+  mallet8 = node(cam),
+  glove8 = node(cam);
+plank(saw8, glaze(0xc8d5dc), -0.2, 0, 0, 0.59, 0.083, 0.014);
+plank(saw8, pine, 0.17, 0, 0, 0.2, 0.145, 0.045);
+for (let j = 0; j < 21; j++)
+  part7(
+    saw8,
+    tip7,
+    0xaab7c3,
+    -0.48 + 0.027 * j,
+    -0.045,
+    0,
+    0.015,
+    0.033,
+    0.009,
+    P,
+  );
+beam(mallet8, [0, -0.25, 0], [0, 0.19, 0], 0.024, pine);
+plank(mallet8, metal, 0, 0.19, 0, 0.24, 0.095, 0.105);
+oval(glove8, 0x986040, 0, 0, 0, 0.067, 0.104, 0.055);
+oval(glove8, 0xb37342, -0.058, -0.01, 0, 0.038, 0.061, 0.036);
+plank(glove8, metal, 0, -0.15, 0, 0.131, 0.18, 0.152);
+function atmosphere8() {
+  let q = F / 100;
+  gridIron8.visible = !!grill && !grill.plate;
+  blaze.visible = false;
+  flameSheets.forEach((m, i) => {
+    let a = i * 2.39,
+      h =
+        (0.48 + 1.16 * q) *
+        (0.8 + 0.16 * S(now * 5 + i) + 0.08 * S(now * 11 - i));
+    m.visible = q > 0;
+    m.material.uniforms.time.value = now;
+    m.position.set(0.256 * S(a), 0.22 + h / 2, 0.244 * C(a));
+    m.scale.set(0.32 + 0.37 * q, h, 1);
+    m.rotation.y = yaw + 0.46 * C(a);
+  });
+  coal8.emissiveIntensity = q * (1.9 + 0.18 * S(now * 4));
+  hot8.color.setRGB(q, 0.137 * q, 0.008 * q);
+  flame.intensity =
+    (0.85 + 0.13 * S(now * 11) + 0.08 * C(now * 7) + 0.06 * S(now * 16)) *
+    q *
+    28;
+  sparks.forEach((m, i) => {
+    let a = (i * 0.373 + now * (0.24 + 0.011 * (i % 17))) % 1;
+    m.visible = q > 0 && a < 0.91;
+    m.position.set(
+      0.2 * S(i) + a * (0.25 * S(i + now) + a * (storm() ? 1.8 : 0.5)),
+      0.32 + a * q * 2.3,
+      0.23 * C(i) + 0.18 * a * S(i + now),
+    );
+    m.scale.set(0.009, 0.016 + 0.034 * (1 - a), 0.009);
+    m.rotation.z = -a * 0.42;
+  });
+  let under = in8(x, z);
+  snow.visible = !under || editing;
+  if (under && !editing) {
+    cam.position.y += 0.065;
+    sky.position.copy(cam.position);
+  }
+  let p = stroke8?.p;
+  saw8.visible = mallet8.visible = glove8.visible = false;
+  if (!p || state != 1 || editing) return;
+  let f = Math.min(1, (now - stroke8.at) / stroke8.span),
+    s = S(f * P);
+  let tool =
+    p.id == 0 || p.id == 9 ? saw8 : [1, 5, 6].includes(p.id) ? mallet8 : glove8;
+  tool.visible = true;
+  tool.position.set(
+    0.31 - 0.18 * s + 0.062 * S(f * P * 4),
+    -0.47 + 0.317 * s,
+    -0.58 - 0.24 * s,
+  );
+  tool.rotation.set(0.14, 0, 0.32 * C(f * 6.28));
+  if (tool == mallet8) tool.rotation.x = -0.17 - 1.2 * s;
+  if (!stroke8.effect && f > 0.38) {
+    stroke8.effect = true;
+    noise8(0.16, tool == mallet8 ? 890 : 420, 0.24);
+    if (tool == mallet8) tone(176);
+  }
+  if (p.cut) p.crown.rotation.z = 0.01 * S(f * P * 5);
+  if (f >= 1) {
+    stroke8 = null;
+    p.hits++;
+    if (p.cut) p.crown.rotation.z = 0;
+    if (p.hits >= p.beats) {
+      if (p.cut) noise8(0.91, 246, 0.34);
+      receive8(p);
+    } else if (keys.e || hold8) {
+      spot7 = p;
+      collect7();
+    }
+  }
+}
+function homeSync8() {
+  if (!platform8) return;
+  platform8.clear();
+  for (let p of ledger.pieces)
+    if (p.slot >= 0) {
+      let m = piece7(p.id, p.hue);
+      point7(m, p.slot, p.rot);
+      platform8.add(m);
+      let sh = mesh(
+        m,
+        new T.PlaneGeometry(1.27, 1.24),
+        new T.MeshBasicMaterial({
+          map: shade,
+          color: 0x190e06,
+          transparent: true,
+          opacity: 0.68,
+          depthWrite: false,
+        }),
+      );
+      sh.rotation.x = -P / 2;
+      sh.position.y = 0.006;
+    }
+  r.shadowMap.needsUpdate = true;
+}
+function animate8(root) {
+  let t = performance.now() * 0.001;
+  root.traverse((o) => {
+    if (o.name == "pend") o.rotation.z = 0.32 * S(t * 2.7);
+    if (o.name.startsWith("swim"))
+      o.position.x = 0.25 * S(t * 1.2 + Number(o.name.slice(4)) * 2);
+    if (o.name == "spin") {
+      o.position.x = -0.105 + 0.05 * S(t * 4);
+      o.position.z = 0.05 * C(t * 4);
+    }
+  });
+}
+function entry8() {
+  if (work7) toggle7();
+  if (state != 1) {
+    cozy = true;
+    play();
+  }
+  seat = 0;
+  focusMode = aim = false;
+  stage = 0;
+  stroke8 = null;
+  let v = tent.localToWorld(new T.Vector3(0, 0, 4.95));
+  x = v.x;
+  z = v.z;
+  yaw = tent.rotation.y;
+  pitch = -0.14;
+  say("W로 텐트 안으로 걸어 들어가세요. B로 휴식");
+}
+$("look7").onclick = entry8;
+$("act").addEventListener("pointerdown", (e) => {
+  if (spot7) {
+    hold8 = true;
+    collect7();
+  }
+});
+window.addEventListener("pointerup", () => (hold8 = false));
+window.addEventListener("pointercancel", () => (hold8 = false));
+$("act").onclick = () => {
+  if (!stroke8) action();
+};
+theme7();
+homeSync8();
+
+/* The nap is driven by a single elapsed-time curve, including the clock. */
+let nap9 = null;
+const ease9 = (a, b, v) => {
+  let n = T.MathUtils.clamp((v - a) / (b - a), 0, 1);
+  return n * n * (3 - 2 * n);
+};
+const fabric9 = texture((q, n) => {
+  q.fillStyle = "#dddad3";
+  q.fillRect(0, 0, n, n);
+  for (let j = 0; j < n; j += 4) {
+    q.fillStyle = "#433b3238";
+    q.fillRect(0, j, n, 1);
+    q.fillRect(j, 0, 1, n);
+  }
+  for (let i = 0; i < 7500; i++) {
+    q.fillStyle = i % 2 ? "#ffffff50" : "#554d4430";
+    q.fillRect(rand() * n, rand() * n, 1 + rand() * 5, 0.8);
+  }
+}, 256);
+function knit9(c) {
+  let m = glaze(c, 0.94, 0);
+  m.map = fabric9;
+  m.bumpMap = fabric9;
+  m.bumpScale = 0.0025;
+  m.emissiveIntensity = 0.14;
+  return m;
+}
+const down9 = knit9(0xc76129),
+  pants9 = knit9(0x263743),
+  boot9 = knit9(0xe4c59a),
+  glove9 = knit9(0x794532),
+  hat9 = knit9(0x266865),
+  scarf9 = knit9(0xffdf96),
+  quilt9 = knit9(0x296260),
+  pad9 = knit9(0xd6aa70),
+  charcoal9 = glaze(0x20202a);
+let bedroll9 = node(tent, 0, 0.105, 0.42);
+bedroll9.visible = false;
+function puff9(g, m, x, y, z, w, h, d) {
+  let o = mesh(g, soft, m, x, y, z);
+  o.scale.set(w, h, d);
+  return o;
+}
+let rollShade = shadow(bedroll9, 0, 0, 3.2, 1.61);
+rollShade.position.y = -0.014;
+puff9(bedroll9, pants9, 0, 0.069, 0, 1.345, 0.109, 0.555);
+for (let j = 0; j < 16; j++)
+  puff9(
+    bedroll9,
+    quilt9,
+    -1.12 + j * 0.149,
+    0.118,
+    0,
+    0.146,
+    0.083,
+    0.513 - 0.046 * Math.cos(j * 0.42),
+  );
+for (let s of [-1, 1])
+  beam(
+    bedroll9,
+    [-1.12, 0.108, s * 0.464],
+    [1.12, 0.108, s * 0.464],
+    0.015,
+    trim,
+  );
+puff9(bedroll9, pad9, -0.927, 0.22, 0, 0.328, 0.124, 0.387);
+let hips9 = node(bedroll9, -0.103, 0.34, 0),
+  upper9 = node(hips9),
+  head9 = node(upper9, 0, 0.709, 0);
+puff9(hips9, pants9, 0, 0.004, 0, 0.191, 0.158, 0.21);
+for (let i = 0; i < 6; i++)
+  puff9(
+    upper9,
+    down9,
+    0,
+    0.067 + i * 0.087,
+    0,
+    0.168 + 0.015 * S(i * 0.6),
+    0.094,
+    0.213 + 0.019 * S(i * 0.56),
+  );
+beam(upper9, [0.165, 0.05, 0], [0.17, 0.537, 0], 0.011, metal);
+for (let j = 0; j < 4; j++)
+  puff9(upper9, trim, 0.175, 0.112 + 0.106 * j, 0.021, 0.009, 0.013, 0.013);
+puff9(upper9, down9, -0.105, 0.526, 0, 0.137, 0.151, 0.245);
+puff9(upper9, scarf9, 0.017, 0.563, 0, 0.186, 0.082, 0.189);
+puff9(upper9, scarf9, 0.168, 0.462, 0.104, 0.054, 0.169, 0.058).rotation.z =
+  0.25;
+puff9(head9, glaze(0xca895e), 0.023, 0.018, 0, 0.145, 0.168, 0.137);
+puff9(head9, glaze(0xd48961), 0.153, 0.008, 0, 0.043, 0.032, 0.032);
+puff9(head9, hat9, -0.026, 0.129, 0, 0.19, 0.16, 0.17);
+puff9(head9, hat9, -0.011, 0.093, 0, 0.191, 0.061, 0.177);
+puff9(head9, scarf9, -0.065, 0.283, 0, 0.062, 0.057, 0.061);
+let joints9 = [];
+for (let s of [-1, 1]) {
+  let thigh = node(hips9, 0, 0.004, s * 0.106),
+    shin = node(thigh, 0.402, 0, 0),
+    foot = node(shin, 0.413, 0, 0);
+  puff9(thigh, pants9, 0.195, 0, 0, 0.273, 0.105, 0.103);
+  puff9(shin, pants9, 0.188, 0, 0, 0.257, 0.089, 0.094);
+  puff9(foot, boot9, 0, 0.036, 0, 0.076, 0.144, 0.078);
+  puff9(foot, boot9, -0.058, 0, 0, 0.087, 0.083, 0.078);
+  for (let i = 0; i < 2; i++)
+    puff9(
+      foot,
+      hat9,
+      0.006,
+      0.108 + i * 0.027,
+      0,
+      0.069 - i * 0.008,
+      0.011,
+      0.07 - i * 0.008,
+    );
+  let arm = node(upper9, 0, 0.451, s * 0.215),
+    elbow = node(arm, 0, -0.278, 0);
+  for (let j = 0; j < 3; j++) {
+    puff9(arm, down9, 0, -0.045 - j * 0.091, 0, 0.095, 0.106, 0.093);
+    puff9(elbow, down9, 0, -0.037 - j * 0.074, 0, 0.083, 0.092, 0.084);
+  }
+  puff9(elbow, scarf9, 0, -0.226, 0, 0.082, 0.042, 0.084);
+  puff9(elbow, glove9, 0, -0.304, 0, 0.073, 0.108, 0.072);
+  puff9(elbow, glove9, 0.055, -0.267, s * 0.02, 0.038, 0.067, 0.037);
+  let eye = puff9(
+    head9,
+    charcoal9,
+    0.148,
+    0.034,
+    s * 0.064,
+    0.011,
+    0.014,
+    0.02,
+  );
+  puff9(head9, glove9, 0, 0.04, s * 0.131, 0.058, 0.073, 0.031);
+  joints9.push({ thigh, shin, foot, arm, elbow, eye, s });
+}
+let blanket9 = node(bedroll9, 1.122, 0.32, 0);
+for (let i = 0; i < 14; i++) {
+  let a = puff9(
+    blanket9,
+    i == 12 ? pad9 : quilt9,
+    -i * 0.102,
+    0,
+    0,
+    0.121,
+    0.179,
+    0.41 + 0.039 * S(i * 0.27),
+  );
+  a.userData.i = i;
+}
+let campGlow9 = light(4.1, 1.37, -4.82, 0xffdeac, 0, 3.8);
+function startNap9() {
+  if (nap9 || state !== 1 || work7 || editing || !in8(x, z) || now < anim)
+    return;
+  if (t >= 119.999) {
+    say("해가 떴어요. 새 캠핑을 시작하면 다시 쉴 수 있어요.");
+    return;
+  }
+  let blocked = [];
+  for (let m of platform8.children) {
+    if (
+      m.isGroup &&
+      Math.abs(m.position.x * 0.8) < 1.76 &&
+      m.position.z * 0.8 > -0.62 &&
+      m.position.z * 0.8 < 1.48
+    ) {
+      blocked.push(m);
+    }
+  }
+  nap9 = {
+    age: 0,
+    start: t,
+    length: Math.min(7.5, 120 - t),
+    spent: 0,
+    blocked,
+    hidden: document.body.classList.contains("hide"),
+  };
+  document.body.classList.remove("hide");
+  document.body.classList.add("nap9");
+  $("rest9").hidden = false;
+  keys = {};
+  drag = null;
+  held = false;
+  stroke8 = null;
+  focusMode = false;
+  if (on) noise8(0.65, 490, 0.055);
+}
+function finishNap9() {
+  let n = nap9;
+  if (!n) return;
+  bedroll9.visible = false;
+  campGlow9.intensity = 0;
+  n.blocked.forEach((m) => (m.visible = true));
+  document.body.classList.remove("nap9");
+  $("rest9").hidden = true;
+  $("fade9").style.opacity = 0;
+  if (n.hidden && state == 1) document.body.classList.add("hide");
+  if (placed(13)) H = Math.min(100, H + 12);
+  keys = {};
+  drag = null;
+  nap9 = null;
+  if (state == 1) say("침낭에서 " + Math.round(n.length * 4) + "분 쉬었어요.");
+}
+function napTime9(dt) {
+  let n = nap9;
+  if (!n || state != 1) return;
+  n.age = Math.min(9, n.age + dt);
+  let u = ease9(2.9, 6.36, n.age),
+    next = n.length * u;
+  if (next > n.spent) {
+    advance((next - n.spent) * (cozy ? 1 : 1.5), true);
+    n.spent = next;
+    t = Math.min(120, n.start + next);
+  }
+  if (n.age >= 9 || state === 3) finishNap9();
+}
+function napView9() {
+  if (!nap9) return;
+  let n = nap9,
+    a = n.age,
+    down = ease9(1.33, 3.47, a) * (1 - ease9(6.18, 7.92, a)),
+    sit = ease9(0.51, 1.5, a) * (1 - ease9(7.9, 8.59, a)),
+    breath = S(a * 3.09);
+  let cut = a >= 0.46 && a < 8.58;
+  $("fade9").style.opacity = Math.max(
+    ease9(0, 0.45, a) * (1 - ease9(0.47, 0.93, a)),
+    ease9(8.21, 8.56, a) * (1 - ease9(8.59, 9, a)),
+  );
+  bedroll9.visible = cut;
+  n.blocked.forEach((m) => (m.visible = !cut));
+  $("restCaption").textContent =
+    state === 2
+      ? "일시정지"
+      : a < 1.55
+        ? "침낭에 앉는 중"
+        : a < 3.4
+          ? "포근하게 몸을 눕혀요"
+          : a < 6.3
+            ? "잠시 쉬어 가는 밤"
+            : "천천히 일어나는 중";
+  $("elapsed9").textContent =
+    Math.round(n.spent * 4) + " / " + Math.round(n.length * 4) + "분";
+  $("sleepBar9").style.width = (100 * n.spent) / n.length + "%";
+  if (!cut) return;
+  let knee = 0.84 - 0.74 * down + 0.32 * (1 - sit);
+  hips9.position.y = 0.332 + 0.045 * (1 - sit);
+  upper9.rotation.z =
+    -0.09 + 1.608 * down + 0.05 * breath * (1 - down) + 0.013 * breath;
+  upper9.position.y = 0.007 * breath;
+  head9.rotation.z = -0.14 + 0.21 * down;
+  head9.rotation.y = 0.13 + 0.11 * down;
+  head9.rotation.x = 0.035 * S(a * 2);
+  for (let { thigh, shin, foot, arm, elbow, eye, s } of joints9) {
+    thigh.rotation.z = knee + s * 0.024;
+    shin.rotation.z = -2 * knee;
+    foot.rotation.z = 0.62 * knee - 0.15 - 0.07 * s;
+    arm.rotation.z = -0.43 + 0.39 * down + 0.024 * s;
+    arm.rotation.x = s * (-0.22 + 0.28 * down);
+    elbow.rotation.z = 0.74 - 0.43 * down;
+    elbow.rotation.x = (0.16 + 0.03 * down) * s;
+    eye.scale.y =
+      0.014 - 0.011 * ease9(1.76, 3.19, a) * (1 - ease9(6, 6.75, a));
+  }
+  let cover = ease9(2.04, 3.65, a) * (1 - ease9(6, 7.44, a));
+  blanket9.scale.x = 0.19 + cover * 0.909;
+  for (let m of blanket9.children) {
+    let i = m.userData.i;
+    m.position.y =
+      0.002 +
+      0.05 * S(i * 0.283) +
+      cover * (0.068 + 0.057 * ease9(9, 13, i)) +
+      0.008 * breath +
+      0.008 * C(i * 1.61);
+  }
+  cam.position.copy(
+    tent.localToWorld(
+      new T.Vector3(
+        0.82 - 0.58 * down + 0.12 * S(a * 0.53),
+        1.52 + 0.22 * down,
+        -1.93 + 0.22 * down,
+      ),
+    ),
+  );
+  cam.lookAt(
+    tent.localToWorld(new T.Vector3(-0.115, 0.773 - 0.188 * down, 0.36)),
+  );
+  sky.position.copy(cam.position);
+  torch.intensity = 0;
+  campGlow9.intensity = 1.25 + 0.088 * breath;
+}
+$("skip9").onclick = () => {
+  if (nap9 && state == 1) napTime9(10);
+};
+
+/* Hand-finished edges and surface grain */
+const bevel9 = new T.BoxGeometry(1, 1, 1, 5, 5, 5);
+{
+  let v = bevel9.attributes.position,
+    n = bevel9.attributes.normal;
+  for (let j = 0; j < v.count; j++) {
+    let p = new T.Vector3().fromBufferAttribute(v, j);
+    for (let k of ["x", "y", "z"])
+      if (Math.abs(p[k]) < 0.49)
+        p[k] = Math.sign(p[k]) * (Math.abs(p[k]) > 0.2 ? 0.474 : 0.411);
+    let c = p.clone().clampScalar(-0.417, 0.417),
+      d = p.sub(c).normalize();
+    v.setXYZ(j, c.x + d.x * 0.083, c.y + d.y * 0.083, c.z + d.z * 0.083);
+    n.setXYZ(j, d.x, d.y, d.z);
+  }
+}
+const grain9 = texture((q, n) => {
+  q.fillStyle = "#ebe7e2";
+  q.fillRect(0, 0, n, n);
+  for (let j = 0; j < 13000; j++) {
+    let a = rand() * n,
+      b = rand() * n;
+    q.fillStyle = j % 2 ? "#271a1123" : "#ffffff75";
+    q.fillRect(a, b, 0.7 + rand() * 3, 0.4 + rand() * 1.5);
+  }
+}, 256);
+const coat9 = new Set();
+function polish9(root) {
+  root.traverse((m) => {
+    if (!m.isMesh || m.isInstancedMesh || m.userData.polished) return;
+    m.userData.polished = true;
+    let mat = m.material,
+      short = Math.min(m.scale.x, m.scale.y, m.scale.z),
+      long = Math.max(m.scale.x, m.scale.y, m.scale.z);
+    if (m.geometry == cube && short > 0.028 && long < 3.1 && long / short < 24)
+      m.geometry = bevel9;
+    if (!mat?.isMeshStandardMaterial || mat.transparent || coat9.has(mat))
+      return;
+    coat9.add(mat);
+    if (!mat.map && mat.roughness > 0.4 && mat.metalness < 0.3) {
+      mat.map = grain9;
+      mat.bumpMap = grain9;
+      mat.bumpScale = 0.002;
+      mat.needsUpdate = true;
+    }
+    if (!mat.map && mat.metalness > 0.22) {
+      mat.roughness = 0.33;
+    }
+  });
+}
+const polished9 = glaze(0x8b9aa9, 0.26, 0.52),
+  brass9 = glaze(0xce8539, 0.31, 0.44),
+  iron9 = glaze(0x1d2a38, 0.36, 0.35),
+  ivory9 = glaze(0xe3daca, 0.28, 0.2);
+let bronze9 = mat9(0xaf693a),
+  burl9 = mat9(0xc37738);
+function mat9(col) {
+  let m = glaze(col, 0.72);
+  m.map = cedar;
+  m.bumpMap = cedar;
+  m.bumpScale = 0.009;
+  return m;
+}
+for (let material of [pine, mats[wood + "_false"], mats[0xa46135 + "_false"]]) {
+  material.bumpMap = material.map;
+  material.bumpScale = 0.012;
+  material.roughness = 0.73;
+}
+for (let m of chair.children) {
+  if (
+    m.material?.color?.getHex() == 0x9e663c ||
+    m.material.color?.getHex() == 0xad7647
+  )
+    m.material = knit9(0xab5930);
+}
+let canvasChair9 = knit9(0xb2572e);
+puff9(chair, canvasChair9, 0, 0.51, -0.026, 0.408, 0.088, 0.326);
+for (let s of [-1, 1]) {
+  for (let j of [0.28, 0.52, 0.64, 0.85, 1.16])
+    obj(
+      chair,
+      disc,
+      0xb28b59,
+      s * 0.435,
+      j,
+      j > 0.72 ? -0.33 : 0,
+      0.024,
+      0.028,
+      0.024,
+    ).rotation.z = P / 2;
+  beam(
+    chair,
+    [s * 0.365, 0.57, -0.294],
+    [s * 0.365, 1.325, -0.474],
+    0.011,
+    trim,
+  );
+  beam(chair, [s * 0.38, 0.64, -0.43], [s * 0.38, 0.64, 0.36], 0.019, bronze9);
+}
+for (let j = -2; j <= 2; j++)
+  plank(chair, trim, j * 0.117, 0.89, -0.411, 0.07, 0.07, 0.032).rotation.set(
+    -0.236,
+    0,
+    0.785,
+  );
+let label9 = texture((q, n) => {
+  q.fillStyle = "#162c32";
+  q.fillRect(0, 0, n, n);
+  q.lineWidth = 10;
+  q.strokeStyle = "#ecbf75";
+  q.strokeRect(9, 9, 494, 494);
+  q.fillStyle = "#ffedc5";
+  q.font = "bold 76px monospace";
+  q.textAlign = "center";
+  q.scale(1, 3.8);
+  q.fillText("NORD  09", 256, 95);
+});
+let plate9 = mesh(
+  car,
+  new T.PlaneGeometry(0.61, 0.167),
+  new T.MeshBasicMaterial({ map: label9 }),
+  0,
+  0.646,
+  2.358,
+);
+for (let s of [-1, 1]) {
+  for (let h of [-1.42, 1.42]) {
+    let tire9 = node(car, s * 1.267, 0.52, h);
+    tire9.rotation.y = (s * P) / 2;
+    for (let [r, w, mt] of [
+      [0.355, 0.033, iron9],
+      [0.231, 0.024, polished9],
+      [0.105, 0.016, brass9],
+    ])
+      mesh(tire9, new T.TorusGeometry(r, w, 8, 30), mt);
+    for (let i = 0; i < 8; i++) {
+      let a = (i * tau) / 8;
+      plank(
+        tire9,
+        iron9,
+        0.17 * C(a),
+        0.17 * S(a),
+        0.071,
+        0.064,
+        0.036,
+        0.021,
+      ).rotation.z = a;
+    }
+  }
+  for (let z of [-1.22, 0.32]) {
+    plank(car, iron9, s * 1.086, 0.908, z, 0.018, 0.53, 1.295);
+    plank(car, mats[body + "_false"], s * 1.101, 0.908, z, 0.029, 0.489, 1.251);
+    plank(car, polished9, s * 1.139, 1.069, z - 0.38, 0.044, 0.046, 0.217);
+  }
+  plank(car, brass9, s * 1.108, 1.186, -0.18, 0.021, 0.024, 3.51);
+  plank(car, iron9, s * 1.156, 0.539, -0.031, 0.211, 0.073, 1.63);
+  for (let y of [1.02, 1.147])
+    plank(car, polished9, s * 0.82, y, 2.215, 0.405, 0.018, 0.04);
+  for (let j of [-1, 1])
+    plank(car, iron9, s * 0.82 + 0.183 * j, 1, 2.217, 0.021, 0.358, 0.035);
+  beam(car, [s * 0.96, 1.633, 0.97], [s * 1.23, 1.73, 0.95], 0.025, iron9);
+  for (let j = 0; j < 4; j++)
+    plank(car, iron9, s * 0.918, 2.498, -1.91 + j * 0.819, 0.048, 0.246, 0.052);
+  plank(car, iron9, s * 0.918, 2.638, -0.601, 0.069, 0.067, 2.68);
+  plank(car, burl9, s * 0.54, 2.584, -0.686, 0.42, 0.426, 1.708);
+  for (let z of [-1.19, -0.278])
+    plank(car, iron9, s * 0.54, 2.803, z, 0.447, 0.043, 0.08);
+  for (let i = 0; i < 21; i++)
+    puff9(
+      car,
+      snowcap,
+      s * 1.01,
+      2.317,
+      -2 + rand() * 3.21,
+      0.119,
+      0.024 + 0.048 * rand(),
+      0.184,
+    );
+}
+plank(car, iron9, 0, 1.782, 1.105, 0.058, 0.923, 0.041);
+let hood9 = plank(
+  car,
+  mats[body + "_false"],
+  0,
+  1.268,
+  1.61,
+  2.01,
+  0.088,
+  0.936,
+);
+for (let j = -4; j <= 4; j++)
+  plank(car, iron9, j * 0.092, 1.317, 1.36, 0.04, 0.015, 0.192);
+let bodyMat = mats[body + "_false"];
+bodyMat.color.setHex(0x395967);
+bodyMat.metalness = 0.36;
+bodyMat.roughness = 0.31;
+for (let m of car.children)
+  if (m.material?.isMeshBasicMaterial && m.material.map && m.scale.x >= 1.9) {
+    m.material = new T.ShaderMaterial({
+      vertexShader: `varying vec3 w;void main(){w=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(w,1.);}`,
+      fragmentShader: `varying vec3 w;void main(){vec3 v=normalize(cameraPosition-w);vec3 n=normalize(cross(dFdx(w),dFdy(w)));vec3 p=reflect(-v,n);float a=atan(p.x,p.z);float y=p.y+.3;float tree=.08+.21*abs(sin(a*17.+sin(8.*a)))*abs(cos(27.*a));vec3 col=mix(vec3(.031,.066,.084),vec3(.20,.31,.40),smoothstep(tree-.015,tree+.015,y));col+=.16*vec3(.27,.93,.84)*exp(-abs(.52-y+.1*sin(a*5.))*12.);col+=vec3(.52,.22,.06)*pow(max(0.,dot(p,normalize(vec3(.8,-.23,.55)))),26.);gl_FragColor=vec4(col,1.);}`,
+    });
+  }
+for (let j = -2; j < 3; j++)
+  for (let s of [-1, 1]) {
+    puff9(table, polished9, s * 0.539, 0.587, j * 0.15, 0.012, 0.007, 0.012);
+  }
+let towel9 = knit9(0x365766);
+plank(table, towel9, -0.391, 0.599, 0.058, 0.393, 0.015, 0.586);
+for (let i = 0; i < 4; i++)
+  plank(table, trim, -0.51 + 0.017 * i, 0.608, 0.059, 0.007, 0.002, 0.58);
+for (let g of [mug, table]) {
+  let center = g == mug ? [0, 0, 0] : [-0.35, 0.69, 0.14];
+  for (let y of [-0.061, -0.052])
+    ring(g, center[0], center[1] + y, center[2], 0.083, 0.003, 0x20626a);
+}
+for (let i = 0; i < 13; i++) {
+  let a = (i * tau) / 13;
+  puff9(scene, iron9, 0.531 * S(a), 0.078, 0.531 * C(a), 0.118, 0.079, 0.146);
+}
+for (let p of [chair, table, car, ash8]) {
+  polish9(p);
+  p.traverse((o) => {
+    if (o.isMesh && !o.material.transparent && !o.material.isMeshBasicMaterial)
+      o.receiveShadow = true;
+  });
+}
+polish9(scene);
+{
+  let p = ground.attributes.position,
+    v = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i),
+      z = p.getZ(i),
+      d = 0.98 + 0.042 * S(x * 1.3 + S(z)) + 0.038 * C(z * 1.57 + x * 0.62);
+    function occlude(a, b, r) {
+      let k = ((a - x) ** 2 + (b - z) ** 2) / (r * r);
+      if (k < 5) d *= 1 - 0.52 * Math.exp(-k);
+    }
+    for (let t of trunks8) occlude(t.x, t.z, t.r * 2 + 0.32);
+    for (let [a, b, r] of stones8) occlude(a, b, r * 1.6);
+    for (let o of [table, chair, car])
+      occlude(o.position.x, o.position.z, o === car ? 2 : 0.79);
+    v.set([d * 0.94, d, d * 1.047], i * 3);
+  }
+  ground.setAttribute("color", new T.BufferAttribute(v, 3));
+  terrain.material.vertexColors = true;
+}
+for (let mat of [fabric8, roof8])
+  mat.onBeforeCompile = (q) => {
+    q.vertexShader =
+      "varying vec3 panelPos;\n" +
+      q.vertexShader.replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\npanelPos=position;",
+      );
+    q.fragmentShader =
+      "varying vec3 panelPos;\n" +
+      q.fragmentShader.replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+ vec3 u9=panelPos; float s9=u9.z+u9.x;
+ float seam9=abs(fract(s9*.83+.5)-.5);
+ float fold9=.042*sin(s9*21.+sin(u9.y*2.))+.035*cos(s9*36.+u9.y);
+ float light9=.58+.58*exp(-.125*dot(u9.xz,u9.xz))+.18*sin(u9.y*1.1);
+ diffuseColor.rgb*=light9+fold9-.22*(1.-smoothstep(.002,.008,seam9))+.11*exp(-450.*abs(seam9-.01));
+ `,
+      );
+  };
+for (let s of [-1, 1]) {
+  for (let z of [-1.73, 1.73])
+    for (let i = 1; i <= 6; i++) {
+      let t = i / 7;
+      beam(
+        pole8,
+        [s * 3.24 * t, 3.452 - 1.468 * t, z],
+        [s * 3.24 * (t + 0.024), 3.452 - 1.468 * (t + 0.024), z],
+        0.044,
+        brass9,
+      );
+    }
+  for (let j = 0; j < 4; j++)
+    beam(
+      pole8,
+      [s * 2.15, 1.04 + j * 0.03, 3.11],
+      [s * 2.59, 1.04 + j * 0.03, 3.11],
+      0.021,
+      bronze9,
+    );
+}
+globalThis.ready9 = true;
+
+// Soft spill from lamps and the moving heart of the fire
+const ember10 = glow(scene, 0, 0.85, 0, 5.4, 0xff641c, 0.25);
+for (let s of [-1, 1]) {
+  glow(car, 0.82 * s, 1, 2.248, 1.75, 0xffb464, 0.52);
+  let lamp = new T.SpotLight(0xffcf8c, 13, 6, 0.45, 0.92, 1.65);
+  lamp.position.set(0.82 * s, 1, 2.31);
+  lamp.target.position.set(s * 1.12, -0.26, 5.9);
+  car.add(lamp, lamp.target);
+}
+let entry10 = light(2.94, 1.67, -3.07, 0xffab56, 5, 5.6);
+function lightPass10() {
+  let f = flame.intensity / 22;
+  flame.distance = 9;
+  flame.position.set(
+    0.085 * S(now * 8),
+    0.81 + 0.079 * S(now * 11),
+    0.066 * C(now * 6),
+  );
+  flame.intensity *= 1.24;
+  ember10.material.opacity = 0.34 * f;
+  entry10.intensity = layout.light === 3 ? 0 : 6.3;
+  entry10.color.copy(cozyLamp.color);
+  hemi.intensity *= 0.87;
+}
+const fx10 = new T.Scene(),
+  lens10 = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1),
+  origin10 = new T.Vector2();
+let capture10;
+const levels10 = [3, 7, 16, 36].map(
+  () => new T.WebGLRenderTarget(1, 1, { depthBuffer: false }),
+);
+function filter10(code) {
+  return new T.ShaderMaterial({
+    depthTest: false,
+    depthWrite: false,
+    uniforms: {
+      src: { value: null },
+      d: { value: new T.Vector2() },
+      b0: { value: levels10[0].texture },
+      b1: { value: levels10[1].texture },
+      b2: { value: levels10[2].texture },
+      b3: { value: levels10[3].texture },
+    },
+    vertexShader:
+      "varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}",
+    fragmentShader: `varying vec2 v;uniform sampler2D src,b0,b1,b2,b3;uniform vec2 d;
+ void main(){vec3 c=texture2D(src,v).rgb;${code}gl_FragColor=vec4(c,1.);}`,
+  });
+}
+const blur10 = `c*=.25;for(int i=0;i<8;i++){float a=float(i)*.785398; c+=texture2D(src,v+vec2(cos(a),sin(a))*d).rgb*.09375;}`;
+const bright10 = filter10(
+    blur10 + `float l=dot(c,vec3(.43,.45,.12)); c*=smoothstep(.46,.89,l)*c;`,
+  ),
+  down10 = filter10(blur10);
+const merge10 = filter10(`
+ vec3 b=texture2D(b0,v).rgb*.33+texture2D(b1,v).rgb*.52+texture2D(b2,v).rgb*.76+texture2D(b3,v).rgb*.98;
+ c=(c-.31)*1.063+.31;
+ c+=vec3(.003,.013,.026)*(1.-c);
+ c+=d.x*b*(1.-clamp(c,0.,1.));
+ c*=1.-.14*smoothstep(.22,.73,length(v-.5));
+ `);
+const quad10 = new T.Mesh(new T.PlaneGeometry(2, 2), merge10);
+quad10.frustumCulled = false;
+fx10.add(quad10);
+function render10() {
+  r.render(scene, cam);
+  let w = r.domElement.width,
+    h = r.domElement.height;
+  if (!w || !h || !bloom10) return;
+  if (
+    !capture10 ||
+    capture10.image.width !== w ||
+    capture10.image.height !== h
+  ) {
+    capture10?.dispose();
+    capture10 = new T.FramebufferTexture(w, h);
+    capture10.minFilter = capture10.magFilter = T.LinearFilter;
+    levels10.forEach((m, i) => {
+      let s = [3, 7, 16, 36][i];
+      m.setSize(Math.ceil(w / s), Math.ceil(h / s));
+    });
+  }
+  r.copyFramebufferToTexture(origin10, capture10);
+  let src = capture10;
+  for (let i = 0; i < 4; i++) {
+    let m = levels10[i],
+      mat = (quad10.material = i ? down10 : bright10);
+    mat.uniforms.src.value = src;
+    mat.uniforms.d.value.set(0.84 / m.width, 0.84 / m.height);
+    r.setRenderTarget(m);
+    r.render(fx10, lens10);
+    src = m.texture;
+  }
+  r.setRenderTarget(null);
+  merge10.uniforms.d.value.x = focusMode ? 0.17 : 1;
+  quad10.material = merge10;
+  merge10.uniforms.src.value = capture10;
+  r.render(fx10, lens10);
+}
+let bloom10 = true;
+window.addEventListener("keydown", (e) => {
+  if (e.code === "KeyN" && !e.repeat && !work7) {
+    bloom10 = !bloom10;
+    say("빛 번짐 " + (bloom10 ? "켜짐" : "꺼짐"));
+  }
+});
+
+// Distance from the camp is evaluated at the surface, including instanced trees.
+stars.material.fog = false;
+T.ShaderChunk.fog_pars_vertex +=
+  "\n#ifdef USE_FOG\nvarying vec3 land11;\n#endif\n";
+T.ShaderChunk.fog_vertex +=
+  "\n#ifdef USE_FOG\nland11=cameraPosition+mvPosition.xyz*mat3(viewMatrix);\n#endif\n";
+T.ShaderChunk.fog_pars_fragment +=
+  "\n#ifdef USE_FOG\nvarying vec3 land11;\n#endif\n";
+T.ShaderChunk.fog_fragment += `
+#ifdef USE_FOG
+ vec2 q11=land11.xz;
+ float shelter11=min(length(q11*vec2(1.,1.05)),length(q11-vec2(4.55,-5.75))+.64);
+ shelter11=min(shelter11,length(q11-vec2(-3.25,-2.7))+2.);
+ float outer11=smoothstep(3.2,7.9,shelter11);
+ float walk11=smoothstep(4.,12.,min(length(cameraPosition.xz),length(cameraPosition.xz-vec2(4.55,-5.75))));
+ float near11=1.-smoothstep(.82,3.92,distance(cameraPosition,land11));
+ float dark11=outer11*(.934+.06*walk11)*(1.-.39*near11);
+ vec3 dim11=vec3(.008,.017,.043)+gl_FragColor.rgb*vec3(.023,.05,.096);
+ gl_FragColor.rgb=mix(gl_FragColor.rgb*vec3(1.04,1.,.964),dim11,dark11);
+#endif
+`;
+const titles11 = ["포근한 솔로 텐트", "숲속 듀오 텐트", "설원 리빙 텐트"];
+const needs11 = [
+  [
+    [0, 4],
+    [2, 4],
+    [3, 2],
+  ],
+  [
+    [0, 8],
+    [2, 6],
+    [9, 2],
+    [11, 4],
+  ],
+  [],
+];
+const led11 = node(tent);
+for (let s of [-1, 1]) {
+  for (let i = 0; i < 12; i++) {
+    let a = i * 0.49 - 2.7,
+      b = a + 0.49;
+    let h = (v) => 1.98 - 0.27 * C(v * 0.55);
+    beam(led11, [s * 3.18, h(a), a], [s * 3.18, h(b), b], 0.012, metal);
+    obj(
+      led11,
+      soft,
+      0xffdc96,
+      s * 3.18,
+      h(a) - 0.049,
+      a,
+      0.041,
+      0.065,
+      0.041,
+      true,
+    );
+    glow(led11, s * 3.16, h(a) - 0.052, a, 0.64, 0xffac4f, 0.62);
+  }
+}
+let braid11 = node(tent, 0, 2.39, 2.84);
+for (let j = -5; j <= 5; j++) {
+  let y = 0.01 * j * j;
+  beam(
+    braid11,
+    [j * 0.34 - 0.17, y - 0.01 * j, 0],
+    [j * 0.34 + 0.17, y + 0.01 * j, 0],
+    0.009,
+    trim,
+  );
+  let g = new T.BufferGeometry();
+  g.setAttribute(
+    "position",
+    new T.Float32BufferAttribute(
+      [-0.127, 0, 0, 0.127, 0, 0, 0, -0.215, 0.016],
+      3,
+    ),
+  );
+  g.computeVertexNormals();
+  mesh(
+    braid11,
+    g,
+    new T.MeshBasicMaterial({
+      side: T.DoubleSide,
+      color: [0xe69c52, 0xeed5aa, 0x52706a, 0xb75139][(j + 5) % 4],
+    }),
+    j * 0.34,
+    y,
+    0,
+  );
+}
+let cozy11 = glow(tent, 0, 2.08, -0.63, 2.45, 0xffab47, 0.32);
+let threshold11 = node(tent, 0, 0.024, 3.39);
+plank(threshold11, knit9(0x9c4a33), 0, 0, 0, 2.08, 0.036, 0.77);
+for (let s of [-1, 1])
+  for (let i = 0; i < 3; i++)
+    plank(threshold11, trim, 0, 0.021, s * (0.23 + i * 0.05), 2, 0.006, 0.018);
+for (let i = -4; i <= 4; i++)
+  plank(threshold11, trim, i * 0.21, 0.021, 0, 0.123, 0.009, 0.123).rotation.y =
+    P / 4;
+function campSize11() {
+  let k = ledger.tier,
+    a = [0.59, 0.81, 1][k],
+    b = [0.715, 0.79, 1][k];
+  tent.scale.set(a, [0.89, 0.95, 1][k], b);
+  platform8.scale.set(0.8 / a, 0.8 / tent.scale.y, 0.8 / b);
+  bedroll9.scale.set(1 / a, 1 / tent.scale.y, 1 / b);
+  tent.updateMatrixWorld(true);
+  entry10.position.copy(tent.localToWorld(new T.Vector3(0, 1.57, 3.04)));
+  r.shadowMap.needsUpdate = true;
+  if (state === 1 && !outsideWall8(x, z)) {
+    let p = tent.localToWorld(new T.Vector3(0, 0, 1.93));
+    x = p.x;
+    z = p.z;
+  }
+  show11();
+}
+function show11() {
+  let k = ledger.tier,
+    need = needs11[k];
+  $("homeName").textContent = titles11[k];
+  $("cost11").innerHTML =
+    "<b>" +
+    [16, 24, 48][k] +
+    "칸　·　" +
+    (k === 2 ? "확장 완료" : "다음 단계 " + [24, 48][k] + "칸") +
+    "</b><br>" +
+    need
+      .map(
+        ([i, n]) =>
+          '<button data-need11="' +
+          i +
+          '" style="display:inline-block;width:auto;margin:2px;padding:4px 5px;font-size:12px;color:' +
+          (ledger.stock[i] >= n ? "#a6e8ce" : "#ffbf88") +
+          '">' +
+          materials7[i] +
+          " " +
+          ledger.stock[i] +
+          "/" +
+          n +
+          "</button>",
+      )
+      .join("");
+  $("grow11").hidden = k === 2;
+  $("grow11").disabled = need.some(([i, n]) => ledger.stock[i] < n);
+  $("grow11").textContent = $("grow11").disabled
+    ? "위 재료를 눌러 위치 추적"
+    : "재료로 텐트 확장하기";
+}
+$("grow11").onclick = () => {
+  let k = ledger.tier,
+    need = needs11[k];
+  if (!editing || k === 2 || need.some(([i, n]) => ledger.stock[i] < n)) return;
+  for (let [i, n] of need) ledger.stock[i] -= n;
+  ledger.tier++;
+  keep7();
+  campSize11();
+  tone(660);
+  setTimeout(() => tone(880), 190);
+};
+campSize11();
+function comfort11() {
+  let on = layout.light != 3;
+  led11.visible = layout.festoon;
+  braid11.visible = layout.festoon;
+  cozy11.visible = on;
+  cozy11.material.opacity = 0.33 + 0.032 * S(now * 2.3);
+  cozyLamp.intensity = on ? 5.4 + ledger.tier * 1.8 + 0.23 * S(now * 2.3) : 0;
+  entry10.intensity = on ? 3.6 + ledger.tier : 0;
+  scene.fog.color.lerp(new T.Color(0x0a1327), 0.74);
+  torch.distance = 3.9;
+  torch.intensity *= 1.32;
+  torch.color.setHex(0xffcc8b);
+}
+function freeMouse11() {
+  if (document.pointerLockElement === r.domElement) document.exitPointerLock();
+}
+function lock11() {
+  if (
+    state !== 1 ||
+    work7 ||
+    editing ||
+    nap9 ||
+    document.pointerLockElement ||
+    !r.domElement.requestPointerLock
+  )
+    return;
+  try {
+    r.domElement.requestPointerLock()?.catch(() => {});
+  } catch {}
+}
+for (let id of ["calm", "go"]) $(id).addEventListener("click", lock11);
+r.domElement.addEventListener("click", lock11);
+document.addEventListener("pointerlockchange", () => {
+  keys = {};
+  drag = null;
+  held = false;
+});
+document.addEventListener("mousemove", (e) => {
+  if (
+    nap9 ||
+    editing ||
+    work7 ||
+    state !== 1 ||
+    !$("book").hidden ||
+    document.body.classList.contains("macro")
+  )
+    return;
+  if (!document.pointerLockElement && e.target !== r.domElement) return;
+  if (Math.abs(e.movementX) > 240 || Math.abs(e.movementY) > 180) return;
+  yaw -= e.movementX * 0.0029;
+  pitch = T.MathUtils.clamp(pitch - e.movementY * 0.0029, -1.3, 1.3);
+});
+
+$("cost11").onclick = (e) => {
+  let i = e.target.dataset.need11;
+  if (i === undefined || !editing) return;
+  homeToggle();
+  guide7(Number(i));
+  lock11();
+};
+
+frame(last);
